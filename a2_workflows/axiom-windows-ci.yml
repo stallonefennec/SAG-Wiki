@@ -1,0 +1,92 @@
+name: Axiom Windows CI & Installer Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [axiom/dev, main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: axiom-win-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+  RUST_BACKTRACE: '1'
+  RUST_TEST_THREADS: '2'
+  PYTHONUTF8: '1'
+
+jobs:
+  build-and-test-windows:
+    name: Windows x64 Build, Test & NSIS Installer
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.0'
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+
+      - name: Setup Rust 1.98.1
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: '1.98.1'
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend type check & unit tests
+        run: |
+          npm run check
+          npx vitest run
+
+      - name: Rust unit & integration tests (core, client, tauri)
+        run: |
+          cargo test --locked --manifest-path core/Cargo.toml
+          cargo test --locked --manifest-path client/Cargo.toml
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows x64 NSIS Installer
+        run: npm run package:windows
+
+      - name: Verify NSIS installer artifact & SHA-256
+        shell: pwsh
+        run: |
+          $installers = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" -ErrorAction Stop
+          if (-not $installers) { throw "No NSIS installer found!" }
+          New-Item -ItemType Directory -Force -Path "ci-artifacts" | Out-Null
+          foreach ($f in $installers) {
+            Copy-Item $f.FullName -Destination "ci-artifacts/"
+            $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+            "$hash  $($f.Name)" | Out-File -Append -Encoding utf8 "ci-artifacts/SHA256SUMS.txt"
+          }
+          Get-Content "ci-artifacts/SHA256SUMS.txt"
+
+      - name: Upload Windows Installer Artifact
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: axiom-windows-x64-installer-${{ github.sha }}
+          path: ci-artifacts/
+          if-no-files-found: error
+          retention-days: 14
