@@ -1,0 +1,95 @@
+name: Windows fork build (agy CLI MVP)
+
+on:
+  push:
+    branches:
+      - feat/agy-cli-mvp
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-fork-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+  TAURI_ENV_TARGET_TRIPLE: x86_64-pc-windows-msvc
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (agy CLI MVP)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.0'
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.9'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: '1.98.1'
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: win-fork-rust-1.98.1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            win-fork-rust-1.98.1-
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Verify frontend types and agy CLI tests
+        run: |
+          npm run check
+          npx vitest run tests/agy-cli-provider.test.ts tests/provider-settings.test.ts tests/web-file-removal.test.ts
+
+      - name: Run Rust agy CLI unit tests
+        run: cargo test --locked --manifest-path core/Cargo.toml --lib models::agy -- --nocapture
+
+      - name: Build Windows x64 Tauri desktop installer and CLI
+        run: npx tauri build --ci --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json -- --locked
+
+      - name: Stage Windows x64 artifacts
+        run: |
+          mkdir -p fork-artifacts
+          cp src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe fork-artifacts/
+          cp src-tauri/bin/sag.exe fork-artifacts/
+          ls -la fork-artifacts/
+          sha256sum fork-artifacts/*
+
+      - name: Upload Windows x64 artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sag-wiki-windows-x64-agy-mvp-${{ github.sha }}
+          path: fork-artifacts/
+          if-no-files-found: error
+          retention-days: 14
