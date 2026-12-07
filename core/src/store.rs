@@ -440,15 +440,33 @@ fn register_rank(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "mmap_size", 2_147_483_648_i64)?;
     Ok(())
 }
-fn is_official_update_repository(value: &str) -> bool {
+fn is_github_repository(value: &str, expected_owner: &str, expected_repo: &str) -> bool {
     reqwest::Url::parse(value.trim()).is_ok_and(|url| {
         url.scheme() == "https" && url.host_str() == Some("github.com")
             && url.port().is_none() && url.username().is_empty() && url.password().is_none()
             && url.path().trim_matches('/').split_once('/').is_some_and(|(owner, repo)| {
-                owner.eq_ignore_ascii_case("Zleap-AI")
-                    && repo.strip_suffix(".git").unwrap_or(repo).eq_ignore_ascii_case("SAG-Wiki")
+                owner.eq_ignore_ascii_case(expected_owner)
+                    && repo.strip_suffix(".git").unwrap_or(repo).eq_ignore_ascii_case(expected_repo)
             })
     })
+}
+
+fn is_upstream_update_repository(value: &str) -> bool {
+    is_github_repository(value, "Zleap-AI", "SAG-Wiki")
+}
+
+fn is_official_update_repository(value: &str) -> bool {
+    is_github_repository(value, "stallonefennec", "SAG-Wiki")
+}
+
+fn is_upstream_official_update(config: &UpdateSettings) -> bool {
+    let website = config.website_url.trim();
+    let github = config.github_url.trim();
+    let upstream_website = website == UPSTREAM_UPDATE_MANIFEST;
+    let upstream_github = is_upstream_update_repository(github);
+    let no_custom_website = website.is_empty() || upstream_website || website == OFFICIAL_UPDATE_MANIFEST;
+    let no_custom_github = github.is_empty() || upstream_github || is_official_update_repository(github);
+    (upstream_website || upstream_github) && no_custom_website && no_custom_github
 }
 
 fn follows_official_update_language(config: &UpdateSettings) -> bool {
@@ -634,24 +652,29 @@ impl Store {
         transaction.execute("INSERT OR IGNORE INTO preferences VALUES(1,?)", [serde_json::json!({"conversion_storage":storage,"update_source_migrated":true}).to_string()])?;
         let mut saved: String = transaction.query_row("SELECT value FROM preferences WHERE id=1", [], |row| row.get(0))?;
         let mut preferences: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&saved)?;
+        let mut updates_changed = false;
         if preferences.get("update_source_migrated").and_then(serde_json::Value::as_bool) != Some(true) {
             if let Some(config) = preferences.get_mut("updates") {
                 let previous: UpdateSettings = serde_json::from_value(config.clone())?;
-                if matches!(previous.source, UpdateSource::Github)
+                let is_bare_default = matches!(previous.source, UpdateSource::Github)
                     && is_official_update_repository(&previous.github_url)
-                    && matches!(previous.website_url.trim(), "" | OFFICIAL_UPDATE_MANIFEST)
-                {
-                    config["source"] = "github".into();
-                    config["website_url"] = OFFICIAL_UPDATE_MANIFEST.into();
-                    config["follow_language"] = true.into();
+                    && matches!(previous.website_url.trim(), "" | OFFICIAL_UPDATE_MANIFEST);
+                if is_upstream_official_update(&previous) || is_bare_default {
+                    *config = serde_json::to_value(UpdateSettings::default())?;
                 }
             } else {
-                preferences.insert("updates".into(), serde_json::to_value(UpdateSettings {
-                    source: UpdateSource::Github,
-                    ..UpdateSettings::default()
-                })?);
+                preferences.insert("updates".into(), serde_json::to_value(UpdateSettings::default())?);
             }
             preferences.insert("update_source_migrated".into(), true.into());
+            updates_changed = true;
+        } else if let Some(config) = preferences.get_mut("updates") {
+            let previous: UpdateSettings = serde_json::from_value(config.clone())?;
+            if is_upstream_official_update(&previous) {
+                *config = serde_json::to_value(UpdateSettings::default())?;
+                updates_changed = true;
+            }
+        }
+        if updates_changed {
             saved = serde_json::to_string(&preferences)?;
             transaction.execute("UPDATE preferences SET value=? WHERE id=1", [&saved])
                 .context("无法保存更新源迁移结果")?;
@@ -769,6 +792,9 @@ impl Store {
             },
             None => Settings::default(),
         };
+        if is_upstream_official_update(&settings.updates) {
+            settings.updates = UpdateSettings::default();
+        }
         if follows_official_update_language(&settings.updates) {
             settings.updates.source = UpdateSource::Website;
         }
@@ -4697,18 +4723,20 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
     fn update_source_migration_preserves_legacy_configuration_and_runs_once() {
         use serde_json::json;
         let official = OFFICIAL_UPDATE_GITHUB;
+        let upstream = UPSTREAM_UPDATE_GITHUB;
         let cases = [
             (None, true),
             (Some(json!({})), true),
             (Some(json!({"source":"github","github_url":official,"website_url":""})), true),
-            (Some(json!({"source":"github","github_url":"https://github.com/zleap-ai/sag-wiki.git/","website_url":OFFICIAL_UPDATE_MANIFEST})), true),
+            (Some(json!({"source":"github","github_url":"https://github.com/zleap-ai/sag-wiki.git/","website_url":UPSTREAM_UPDATE_MANIFEST})), true),
+            (Some(json!({"source":"website","github_url":upstream,"website_url":UPSTREAM_UPDATE_MANIFEST,"follow_language":true})), true),
+            (Some(json!({"source":"website","website_url":UPSTREAM_UPDATE_MANIFEST})), true),
             (Some(json!({"github_url":"https://github.com/customer/SAG-Wiki"})), false),
             (Some(json!({"github_url":"https://github.com/Zleap-AI/SAG-Wiki-fork"})), false),
             (Some(json!({"github_url":"https://github.com.example.org/Zleap-AI/SAG-Wiki"})), false),
             (Some(json!({"github_url":"https://github.com/Zleap-AI/SAG-Wiki/releases"})), false),
             (Some(json!({"website_url":"https://example.com/custom.json"})), false),
             (Some(json!({"source":"website","website_url":"https://example.com/custom.json"})), false),
-            (Some(json!({"source":"website","website_url":OFFICIAL_UPDATE_MANIFEST})), false),
             (Some(json!({"source":"github","github_url":official,"website_url":"https://example.com/custom.json"})), false),
         ];
         for (previous, migrate) in cases {
@@ -4727,10 +4755,10 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             let mut raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
             assert_eq!(raw.as_object_mut().unwrap().remove("update_source_migrated"), Some(json!(true)));
             if migrate {
-                assert!(settings.updates.follow_language);
+                assert!(!settings.updates.follow_language);
                 assert!(matches!(settings.updates.source, UpdateSource::Website));
                 assert_eq!(settings.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
-                assert_eq!(settings.updates.github_url, previous.as_ref().and_then(|value| value["github_url"].as_str()).unwrap_or(official));
+                assert_eq!(settings.updates.github_url, official);
             } else {
                 assert_eq!(raw["updates"], previous.unwrap());
                 assert!(!settings.updates.follow_language);
@@ -4741,41 +4769,58 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             assert_eq!(raw, preferences);
             store.connection().execute_batch("CREATE TRIGGER forbid_repeat_migration BEFORE UPDATE ON preferences BEGIN SELECT RAISE(ABORT, 'migration repeated'); END;").unwrap();
             drop(store);
-            assert_eq!(Store::open(&path).unwrap().settings().unwrap().updates.follow_language, migrate);
+            let reopened = Store::open(&path).unwrap().settings().unwrap();
+            assert!(!reopened.updates.follow_language);
+            if migrate {
+                assert_eq!(reopened.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
+                assert_eq!(reopened.updates.github_url, official);
+            }
         }
 
+        // Already-migrated upstream 0.4.8 preferences also migrate automatically to VPS once.
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.sqlite");
         let store = Store::open(&path).unwrap();
-        let mut settings = store.settings().unwrap();
-        assert!(settings.updates.follow_language);
-        assert_eq!(settings.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
-        settings.language = "en".into();
-        store.save_settings(&settings).unwrap();
-        assert!(store.settings().unwrap().updates.follow_language);
-        // An older CLI rewrites preferences using only the fields it understands.
-        store.connection().execute(
-            "UPDATE preferences SET value=json_set(
-                json_remove(value, '$.updates.follow_language', '$.update_source_migrated'),
-                '$.jev.model', 'legacy-cli-model'
-            ) WHERE id=1", [],
-        ).unwrap();
+        let upstream_pref = json!({
+            "language": "en",
+            "retrieval_version": crate::sag2_v10::VERSION,
+            "update_source_migrated": true,
+            "updates": {
+                "source": "github",
+                "github_url": upstream,
+                "website_url": UPSTREAM_UPDATE_MANIFEST,
+                "follow_language": true
+            }
+        });
+        store.connection().execute("UPDATE preferences SET value=? WHERE id=1", [upstream_pref.to_string()]).unwrap();
         drop(store);
 
         let store = Store::open(&path).unwrap();
         let mut settings = store.settings().unwrap();
-        assert!(settings.updates.follow_language, "the old CLI must not disable language-based updates");
+        assert!(!settings.updates.follow_language);
         assert!(matches!(settings.updates.source, UpdateSource::Website));
-        assert_eq!(settings.language, "en");
-        assert_eq!(settings.jev.model, "legacy-cli-model");
-        settings.updates = serde_json::from_value(json!({"source":"github","github_url":official})).unwrap();
-        store.save_settings(&settings).unwrap();
+        assert_eq!(settings.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
+        assert_eq!(settings.updates.github_url, official);
         store.connection().execute_batch("CREATE TRIGGER forbid_extra_update BEFORE UPDATE ON preferences BEGIN SELECT RAISE(ABORT, 'unexpected write'); END;").unwrap();
         drop(store);
         let reopened = Store::open(&path).unwrap().settings().unwrap();
-        assert!(matches!(reopened.updates.source, UpdateSource::Github));
+        assert!(matches!(reopened.updates.source, UpdateSource::Website));
+        assert_eq!(reopened.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
+        assert_eq!(reopened.updates.github_url, official);
         assert!(!reopened.updates.follow_language);
         assert_eq!(reopened.language, "en");
+
+        // Explicit custom GitHub source remains intact.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.sqlite");
+        let store = Store::open(&path).unwrap();
+        settings = store.settings().unwrap();
+        settings.updates = serde_json::from_value(json!({"source":"github","github_url":"https://github.com/customer/wiki"})).unwrap();
+        store.save_settings(&settings).unwrap();
+        drop(store);
+        let reopened = Store::open(&path).unwrap().settings().unwrap();
+        assert!(matches!(reopened.updates.source, UpdateSource::Github));
+        assert_eq!(reopened.updates.github_url, "https://github.com/customer/wiki");
     }
 
     #[test]

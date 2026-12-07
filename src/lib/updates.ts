@@ -3,8 +3,32 @@ import {Channel} from '@tauri-apps/api/core';
 import {api} from './api';
 import type {UpdateInfo,UpdateProgress,UpdateSettings} from './types';
 
-export const defaultUpdateSettings:UpdateSettings={source:'website',github_url:'https://github.com/Zleap-AI/SAG-Wiki',website_url:'https://zleap.com/update/latest-v2.json',follow_language:true};
+export const UPSTREAM_UPDATE_GITHUB='https://github.com/Zleap-AI/SAG-Wiki';
+export const UPSTREAM_UPDATE_MANIFEST='https://zleap.com/update/latest-v2.json';
+export const defaultUpdateSettings:UpdateSettings={source:'website',github_url:'https://github.com/stallonefennec/SAG-Wiki',website_url:'https://luckymiya.cc/sag-wiki/updates/latest-v2.json',follow_language:false};
+
+function isGitHubRepo(value:string,expectedOwner:string,expectedRepo:string):boolean{
+ try{
+  const url=new URL(value.trim());
+  if(url.protocol!=='https:'||url.hostname!=='github.com'||url.port||url.username||url.password)return false;
+  const parts=url.pathname.replace(/^\/+|\/+$/g,'').split('/');
+  if(parts.length!==2)return false;
+  return parts[0].toLowerCase()===expectedOwner.toLowerCase()&&parts[1].replace(/\.git$/i,'').toLowerCase()===expectedRepo.toLowerCase();
+ }catch{return false}
+}
+
+function isUpstreamUpdateConfig(config:UpdateSettings):boolean{
+ const website=(config.website_url??'').trim();
+ const github=(config.github_url??'').trim();
+ const upstreamWebsite=website===UPSTREAM_UPDATE_MANIFEST;
+ const upstreamGithub=isGitHubRepo(github,'Zleap-AI','SAG-Wiki');
+ const noCustomWebsite=!website||upstreamWebsite||website===defaultUpdateSettings.website_url;
+ const noCustomGithub=!github||upstreamGithub||isGitHubRepo(github,'stallonefennec','SAG-Wiki');
+ return (upstreamWebsite||upstreamGithub)&&noCustomWebsite&&noCustomGithub;
+}
+
 export function updateSettingsForLanguage(config:UpdateSettings=defaultUpdateSettings,language='zh-CN'):UpdateSettings{
+ if(isUpstreamUpdateConfig(config))return {...defaultUpdateSettings};
  return config.follow_language&&config.source==='website'&&config.website_url===defaultUpdateSettings.website_url
   ?{...config,source:language==='zh-CN'?'website':'github'}:config;
 }
@@ -46,4 +70,27 @@ export async function installUpdate(){
  updateDownload.update(value=>({...value,stage:'installing',error:''}));
  try{await api('install_app_update',{version:state.version})}
  catch(error){updateDownload.update(value=>({...value,stage:'ready',error:String(error)}))}
+}
+
+export async function oneClickUpdate(
+ config:UpdateSettings,
+ info:UpdateInfo,
+ onBeforeInstall:()=>Promise<boolean>=async()=>true
+):Promise<{ok:boolean;aborted?:boolean;error?:string}>{
+ const current=get(updateDownload);
+ if(current.stage==='downloading'||current.stage==='verifying'||current.stage==='installing')return {ok:false};
+ if(!(await onBeforeInstall()))return {ok:false,aborted:true};
+ if(get(updateDownload).stage==='idle'){
+  await downloadUpdate(config,info);
+ }
+ const afterDownload=get(updateDownload);
+ if(afterDownload.stage!=='ready'){
+  return {ok:false,error:afterDownload.error||'更新操作失败，请重试。'};
+ }
+ await installUpdate();
+ const afterInstall=get(updateDownload);
+ if(afterInstall.error){
+  return {ok:false,error:afterInstall.error};
+ }
+ return {ok:true};
 }

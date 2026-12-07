@@ -1,5 +1,5 @@
 <script lang="ts">
- import {updateSettingsForLanguage} from './lib/updates';
+ import {oneClickUpdate,updateDownload,updateKey,updateSettingsForLanguage,updateState} from './lib/updates';
  import ShareDialog from "./components/ShareDialog.svelte";
  let shareDialog:{path:string;code:string;directory?:string}|null=null;let lastShareCode="",checkingShareClipboard=false;
  async function checkShareClipboard(){if(web||loading||settingsOpen||shareDialog||checkingShareClipboard)return;checkingShareClipboard=true;try{const code=await api<string|null>("share_clipboard");if(code&&code!==lastShareCode){lastShareCode=code;shareDialog={path:"",code}}}catch(e){console.error(e)}finally{checkingShareClipboard=false}}
@@ -88,6 +88,14 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let viewportWidth=window.innerWidth,mobileSidebarOpen=false;
  let sidebarToggle:HTMLElement|null=null,mobileSidebarToggle:HTMLElement|null=null;
  $: narrowLayout=viewportWidth<=680;
+ $: activeUpdateConfig=settings?updateSettingsForLanguage(settings.updates,settings.language):null;
+ $: activeUpdateInfo=activeUpdateConfig&&$updateState.key===updateKey(activeUpdateConfig)?$updateState.info:null;
+ $: updatePercent=$updateDownload.total?Math.min(100,Math.floor($updateDownload.downloaded/$updateDownload.total*100)):null;
+ $: topbarUpdateVisible=!web&&!!settings&&(!!activeUpdateInfo?.available||$updateDownload.stage!=='idle');
+ $: topbarUpdateBusy=$updateDownload.stage==='downloading'||$updateDownload.stage==='verifying'||$updateDownload.stage==='installing';
+ $: topbarUpdateVersion=activeUpdateInfo?.latest_version||$updateDownload.version;
+ $: topbarUpdateLabel=$updateDownload.stage==='installing'?$t('正在重启更新…'):$updateDownload.stage==='verifying'?$t('校验中…'):$updateDownload.stage==='downloading'?(updatePercent===null?$t('更新中…'):$t('更新中 {value0}%',{value0:updatePercent})):($updateDownload.error?$t('点击重试更新'):$t('发现更新'));
+ async function triggerTopbarUpdate(){if(!activeUpdateConfig||topbarUpdateBusy)return;const info=activeUpdateInfo?.available?activeUpdateInfo:($updateDownload.stage==='ready'&&$updateDownload.version?{current_version:'',latest_version:$updateDownload.version,available:true,notes:'',download_url:null}:null);if(!info)return;const result=await oneClickUpdate(activeUpdateConfig,info,protect);if(!result.ok&&!result.aborted&&result.error)notify($t('更新操作失败，请重试。')+' '+$t(result.error));}
  $: if(!narrowLayout)mobileSidebarOpen=false;
  async function toggleMobileSidebar(open:boolean){
   mobileSidebarOpen=open;
@@ -949,6 +957,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </nav>
  {#if !web}
   <div class="workspace-actions">
+   {#if topbarUpdateVisible}<Button.Root type="button" class="topbar-update-button" disabled={topbarUpdateBusy} title={$t('发现新版本 {value0}，点击一键更新',{value0:topbarUpdateVersion})} aria-label={$t('发现新版本 {value0}，点击一键更新',{value0:topbarUpdateVersion})} onclick={triggerTopbarUpdate}>{@html icon('download')}<span>{topbarUpdateLabel}</span></Button.Root>{/if}
    <Button.Root type="button" class="outline data-sources-entry" title={$t("数据源")} aria-label={$t("数据源")} onclick={()=>{settingsPage='imports';settingsOpen=true}}>{@html icon('plug')}</Button.Root>
    <Button.Root type="button" class="outline web-clipper-entry" title={$t("网页剪藏")} aria-label={$t("网页剪藏")} onclick={()=>{settingsPage='clipper';settingsOpen=true}}>{@html icon('globe')}</Button.Root>
    <Button.Root type="button" class="outline cli-entry" title="CLI" aria-label="CLI" onclick={()=>{settingsPage='cli';settingsOpen=true}}>{@html icon('codeBlock')}</Button.Root>

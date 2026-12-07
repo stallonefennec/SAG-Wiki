@@ -257,8 +257,10 @@ pub struct FolderIndexOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversion_formats: Option<Vec<String>>,
 }
-pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Zleap-AI/SAG-Wiki";
-pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
+pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/stallonefennec/SAG-Wiki";
+pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://luckymiya.cc/sag-wiki/updates/latest-v2.json";
+pub const UPSTREAM_UPDATE_GITHUB: &str = "https://github.com/Zleap-AI/SAG-Wiki";
+pub const UPSTREAM_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UpdateSettings {
@@ -287,7 +289,7 @@ impl Default for UpdateSettings {
             source: UpdateSource::Website,
             github_url: official_update_github(),
             website_url: OFFICIAL_UPDATE_MANIFEST.into(),
-            follow_language: true,
+            follow_language: false,
         }
     }
 }
