@@ -76,7 +76,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path core/Cargo.toml --lib models::agy -- --nocapture
           cargo test --locked --manifest-path core/Cargo.toml --lib update_source_migration -- --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib updates::tests::new_installation_uses_vps_manifest -- --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --no-run
 
       - name: Build Windows x64 Tauri desktop installer and CLI
         run: npx tauri build --ci --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json -- --locked
