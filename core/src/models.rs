@@ -1,3 +1,4 @@
+pub(crate) mod agy;
 mod decisions;
 mod responses;
 
@@ -140,8 +141,12 @@ pub fn clear_secret(dir: &std::path::Path, kind: &str) -> Result<()> {
     write_credentials(dir, &values)
 }
 pub fn check_key_provider(previous: &ModelConfig, next: &ModelConfig, key: &str, has_saved_key: bool) -> Result<()> {
+    if agy::enabled(next) {
+        return Ok(());
+    }
     if has_saved_key && key.trim().is_empty()
         && (previous.auth_mode == ModelAuthMode::None
+            || agy::enabled(previous)
             || reqwest::Url::parse(&previous.url)?.origin() != reqwest::Url::parse(&next.url)?.origin())
     {
         bail!("切换供应商后，请填写对应的 API 密钥。")
@@ -825,6 +830,9 @@ async fn chat_turn_inner(
     runtime: &RuntimeSettings, cancel: &CancellationToken, mut emit: impl FnMut(ChatDelta<'_>),
     require_complete: bool,
 ) -> Result<ChatTurn> {
+    if agy::enabled(config) {
+        return agy::turn(config, payload, timeout, cancel, emit).await;
+    }
     if responses::enabled(config) {
         return responses::turn(client, config, key, payload, timeout, runtime, cancel, emit, require_complete).await;
     }
@@ -942,6 +950,9 @@ pub(crate) async fn list_answer_models(
     key: &str,
     timeout: u64,
 ) -> Result<Vec<String>> {
+    if agy::is_cli_address(base) {
+        return Ok(vec!["auto".into()]);
+    }
     let mut url = reqwest::Url::parse(base.trim()).context("问答模型接口地址无效")?;
     anyhow::ensure!(matches!(url.scheme(), "http" | "https") && url.host().is_some(), "问答模型接口地址无效");
     let path = url.path().trim_end_matches('/');
@@ -975,6 +986,9 @@ pub async fn test_connection(
     key: &str,
     timeout: u64,
 ) -> Result<String> {
+    if kind != "jev" && agy::enabled(config) {
+        return agy::test_connection(config, timeout).await;
+    }
     if kind != "jev" && responses::enabled(config) {
         let payload = payload(config, vec![json!({"role":"user","content":"Reply with OK."})], true)?;
         let turn = chat_turn(client, config, key, &payload, timeout, &CancellationToken::new(), |_| {}).await?;

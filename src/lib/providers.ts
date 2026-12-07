@@ -8,6 +8,7 @@ export const providers: Record<ModelKind, Provider[]> = {
   {value:'glm',label:'GLM',url:'https://open.bigmodel.cn/api/paas/v4'},
   {value:'openrouter',label:'OpenRouter',url:'https://openrouter.ai/api/v1'},
   {value:'302',label:'302.AI',url:'https://api.302ai.cn/v1'},
+  {value:'agy',label:'agy CLI',url:'wsl agy'},
   {value:'custom',label:'自定义',url:''},
  ],
  jev: [
@@ -20,13 +21,36 @@ export const providers: Record<ModelKind, Provider[]> = {
  ],
 };
 
+function commandBase(token: string): string {
+ return token.replace(/^.*[\\/]/, '').toLowerCase();
+}
+
+export function isAgyCliAddress(address?: string | null): boolean {
+ const trimmed = typeof address === 'string' ? address.trim() : '';
+ if (!trimmed) return false;
+ if (/^cli:\/\//i.test(trimmed)) return trimmed.slice(6).trim().length > 0;
+ if (/^https?:\/\//i.test(trimmed)) return false;
+ const tokens = trimmed.split(/\s+/);
+ const first = commandBase(tokens[0] ?? '');
+ if (first === 'agy' || first === 'agy.exe') return true;
+ if (first === 'wsl' || first === 'wsl.exe') {
+  return tokens.slice(1).some(token => {
+   const base = commandBase(token);
+   return base === 'agy' || base === 'agy.exe';
+  });
+ }
+ return false;
+}
+
 export function providerFor(kind: ModelKind, address: string): string {
+ if (kind === 'answer' && isAgyCliAddress(address)) return 'agy';
  let url: URL;
  try { url = new URL(address); } catch { return 'custom'; }
  if (['api.302.ai','api.302ai.cn'].includes(url.hostname)) return '302';
- return providers[kind].find(provider=>provider.url && new URL(provider.url).hostname===url.hostname)?.value ?? 'custom';
+ return providers[kind].find(provider=>provider.url && /^https?:\/\//i.test(provider.url) && new URL(provider.url).hostname===url.hostname)?.value ?? 'custom';
 }
 
 export function sameProviderOrigin(a: string, b: string): boolean {
+ if (isAgyCliAddress(a) && isAgyCliAddress(b)) return true;
  try { return new URL(a).origin===new URL(b).origin; } catch { return false; }
 }

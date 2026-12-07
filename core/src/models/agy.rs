@@ -1,0 +1,335 @@
+use super::*;
+use std::process::Stdio;
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+fn base_name(token: &str) -> &str {
+    token.rsplit(['/', '\\']).next().unwrap_or(token)
+}
+
+fn is_agy_token(token: &str) -> bool {
+    let base = base_name(token);
+    base.eq_ignore_ascii_case("agy") || base.eq_ignore_ascii_case("agy.exe")
+}
+
+fn is_wsl_token(token: &str) -> bool {
+    let base = base_name(token);
+    base.eq_ignore_ascii_case("wsl") || base.eq_ignore_ascii_case("wsl.exe")
+}
+
+fn strip_cli_scheme(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("cli://") {
+        trimmed[6..].trim()
+    } else {
+        trimmed
+    }
+}
+
+pub(crate) fn is_cli_address(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("cli://") {
+        return !trimmed[6..].trim().is_empty();
+    }
+    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://")
+        || trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://")
+    {
+        return false;
+    }
+    let mut tokens = trimmed.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    if is_agy_token(first) {
+        return true;
+    }
+    is_wsl_token(first) && tokens.any(is_agy_token)
+}
+
+pub(crate) fn enabled(config: &ModelConfig) -> bool {
+    is_cli_address(&config.url)
+}
+
+pub(crate) fn build_command_spec(
+    raw_address: &str,
+    prompt: &str,
+    model: &str,
+    timeout_secs: u64,
+) -> Result<CommandSpec> {
+    let command_text = strip_cli_scheme(raw_address);
+    let tokens: Vec<&str> = command_text.split_whitespace().collect();
+    anyhow::ensure!(!tokens.is_empty(), "请填写 agy CLI 命令（例如 wsl agy 或 agy）");
+
+    let mut agy_args = vec![
+        "-p".to_owned(),
+        prompt.to_owned(),
+        "--output-format".to_owned(),
+        "text".to_owned(),
+        "--disable-slash-commands".to_owned(),
+        "--print-timeout".to_owned(),
+        format!("{}s", timeout_secs.max(1)),
+    ];
+    let trimmed_model = model.trim();
+    if !trimmed_model.is_empty()
+        && !trimmed_model.eq_ignore_ascii_case("auto")
+        && !trimmed_model.eq_ignore_ascii_case("default")
+    {
+        agy_args.push("--model".to_owned());
+        agy_args.push(trimmed_model.to_owned());
+    }
+
+    if is_wsl_token(tokens[0]) {
+        let agy_pos = tokens
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, tok)| is_agy_token(tok).then_some(idx))
+            .context("WSL 命令中缺少 agy 可执行名（例如 wsl agy）")?;
+        let wsl_flags = &tokens[1..agy_pos];
+        let agy_bin = tokens[agy_pos];
+        let extra_flags = &tokens[agy_pos + 1..];
+
+        let mut args: Vec<String> = wsl_flags.iter().map(|s| (*s).to_owned()).collect();
+        args.push("--".to_owned());
+        args.push("bash".to_owned());
+        args.push("-lc".to_owned());
+        if agy_bin.eq_ignore_ascii_case("agy") {
+            args.push("exec agy \"$@\"".to_owned());
+            args.push("--".to_owned());
+        } else {
+            args.push("exec \"$0\" \"$@\"".to_owned());
+            args.push(agy_bin.to_owned());
+        }
+        args.extend(extra_flags.iter().map(|s| (*s).to_owned()));
+        args.extend(agy_args);
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args,
+        })
+    } else {
+        let mut args: Vec<String> = tokens[1..].iter().map(|s| (*s).to_owned()).collect();
+        args.extend(agy_args);
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args,
+        })
+    }
+}
+
+fn content_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    if let Some(parts) = content.as_array() {
+        return parts
+            .iter()
+            .filter_map(|part| match part["type"].as_str() {
+                Some("text" | "input_text" | "output_text") => part["text"].as_str(),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    String::new()
+}
+
+pub(crate) fn prompt_from_payload(payload: &Value) -> Result<String> {
+    let messages = payload["messages"]
+        .as_array()
+        .context("模型请求缺少 messages")?;
+    if messages.len() == 1 && messages[0]["role"] == "user" {
+        let text = content_text(&messages[0]["content"]);
+        anyhow::ensure!(!text.trim().is_empty(), "模型请求内容为空");
+        return Ok(text);
+    }
+    let mut sections = Vec::new();
+    for message in messages {
+        let role = message["role"].as_str().unwrap_or("user");
+        let text = content_text(&message["content"]);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let header = match role {
+            "system" => "[System]",
+            "assistant" => "[Assistant]",
+            "tool" => "[Tool]",
+            _ => "[User]",
+        };
+        sections.push(format!("{header}\n{text}"));
+    }
+    anyhow::ensure!(!sections.is_empty(), "模型请求内容为空");
+    Ok(sections.join("\n\n"))
+}
+
+async fn run_prompt(
+    config: &ModelConfig,
+    prompt: &str,
+    timeout: u64,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let spec = build_command_spec(&config.url, prompt, &config.model, timeout)?;
+    let mut command = tokio::process::Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        command.creation_flags(0x0800_0000);
+    }
+    let child = command.spawn().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            anyhow!("未找到 agy CLI 命令（{}），请确认已安装或配置为 wsl agy", spec.program)
+        } else {
+            anyhow!("无法启动 agy CLI（{}）：{err}", spec.program)
+        }
+    })?;
+
+    let output = tokio::select! {
+        _ = cancel.cancelled() => return Err(cancelled()),
+        res = tokio::time::timeout(Duration::from_secs(timeout.max(1)), child.wait_with_output()) => {
+            match res {
+                Ok(Ok(output)) => output,
+                Ok(Err(err)) => bail!("等待 agy CLI 执行结果失败：{err}"),
+                Err(_) => bail!("agy CLI 执行超时（{} 秒）", timeout.max(1)),
+            }
+        }
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !output.status.success() {
+        let code = output.status.code();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            "无错误输出".to_owned()
+        };
+        if code == Some(127) || detail.to_ascii_lowercase().contains("command not found") {
+            bail!("未找到 agy CLI 命令（退出码 127）：{detail}");
+        }
+        match code {
+            Some(code) => bail!("agy CLI 执行失败（退出码 {code}）：{detail}"),
+            None => bail!("agy CLI 被信号中断：{detail}"),
+        }
+    }
+    anyhow::ensure!(!stdout.is_empty(), "agy CLI 未返回回答内容");
+    Ok(stdout)
+}
+
+pub(super) async fn turn(
+    config: &ModelConfig,
+    payload: &Value,
+    timeout: u64,
+    cancel: &CancellationToken,
+    mut emit: impl FnMut(ChatDelta<'_>),
+) -> Result<ChatTurn> {
+    let prompt = prompt_from_payload(payload)?;
+    let text = run_prompt(config, &prompt, timeout, cancel).await?;
+    emit(ChatDelta::Content(&text));
+    Ok(ChatTurn {
+        tool_calls: vec![],
+        text,
+        input_tokens: None,
+        output_tokens: None,
+        response_output: vec![],
+    })
+}
+
+pub(super) async fn test_connection(config: &ModelConfig, timeout: u64) -> Result<String> {
+    let cancel = CancellationToken::new();
+    let reply = run_prompt(config, "Reply with OK.", timeout, &cancel).await?;
+    anyhow::ensure!(!reply.trim().is_empty(), "agy CLI 已连通，但未返回回答");
+    Ok("连接成功".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_agy_and_wsl_cli_addresses() {
+        assert!(is_cli_address("wsl agy"));
+        assert!(is_cli_address("wsl -d Ubuntu-24.04 agy"));
+        assert!(is_cli_address("wsl.exe agy"));
+        assert!(is_cli_address("agy"));
+        assert!(is_cli_address("/home/user/.local/bin/agy"));
+        assert!(is_cli_address("cli://wsl agy"));
+        assert!(!is_cli_address("https://api.openai.com/v1"));
+        assert!(!is_cli_address("http://127.0.0.1:8000/v1"));
+        assert!(!is_cli_address("wsl ls"));
+        assert!(!is_cli_address(""));
+    }
+
+    #[test]
+    fn builds_safe_wsl_login_shell_command_without_shell_interpolation() {
+        let prompt = "$(rm -rf /) 'quoted' \"double\"";
+        let spec = build_command_spec("wsl -d Ubuntu-24.04 agy", prompt, "gemini-2.5-pro", 45).unwrap();
+        assert_eq!(spec.program, "wsl");
+        assert_eq!(
+            spec.args,
+            vec![
+                "-d",
+                "Ubuntu-24.04",
+                "--",
+                "bash",
+                "-lc",
+                "exec agy \"$@\"",
+                "--",
+                "-p",
+                prompt,
+                "--output-format",
+                "text",
+                "--disable-slash-commands",
+                "--print-timeout",
+                "45s",
+                "--model",
+                "gemini-2.5-pro",
+            ]
+        );
+    }
+
+    #[test]
+    fn omits_model_flag_for_auto_or_default_and_supports_direct_agy() {
+        let spec = build_command_spec("agy", "Reply with OK.", "auto", 30).unwrap();
+        assert_eq!(spec.program, "agy");
+        assert_eq!(
+            spec.args,
+            vec![
+                "-p",
+                "Reply with OK.",
+                "--output-format",
+                "text",
+                "--disable-slash-commands",
+                "--print-timeout",
+                "30s",
+            ]
+        );
+    }
+
+    #[test]
+    fn extracts_prompt_from_messages_payload() {
+        let single = json!({"messages":[{"role":"user","content":"Reply with OK."}]});
+        assert_eq!(prompt_from_payload(&single).unwrap(), "Reply with OK.");
+
+        let multi = json!({
+            "messages":[
+                {"role":"system","content":"Be concise."},
+                {"role":"user","content":[{"type":"text","text":"Hello"}]}
+            ]
+        });
+        assert_eq!(prompt_from_payload(&multi).unwrap(), "[System]\nBe concise.\n\n[User]\nHello");
+    }
+}

@@ -830,7 +830,13 @@ impl Store {
         {
             bail!("检索参数超出允许范围")
         }
-        for m in [&s.answer, &s.jev] {
+        for (is_answer, m) in [(true, &s.answer), (false, &s.jev)] {
+            if is_answer && crate::models::agy::enabled(m) {
+                if m.model.trim().is_empty() {
+                    bail!("请填写模型名称")
+                }
+                continue;
+            }
             let u = reqwest::Url::parse(&m.url).context("接口地址无效")?;
             if !matches!(u.scheme(), "http" | "https") || m.model.trim().is_empty() {
                 bail!("请填写 HTTP(S) 接口地址与模型名称")

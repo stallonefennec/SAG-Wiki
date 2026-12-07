@@ -484,6 +484,7 @@ fn save_settings(
         ("answer", &old.answer, &settings.answer, &answer_key),
         ("jev", &old.jev, &settings.jev, &jev_key),
     ] {
+        if kind == "answer" && models::agy::enabled(next) { continue; }
         if kind == "jev" && next.auth_mode == ModelAuthMode::None { continue; }
         models::check_key_provider(
             previous,
@@ -646,7 +647,9 @@ fn model_request_key(
     if kind == "answer" && config.auth_mode != ModelAuthMode::Bearer {
         return Err("问答模型需要 API Key 鉴权；无需鉴权选项仅适用于 Jev".into());
     }
-    if kind == "jev" && config.auth_mode == ModelAuthMode::None {
+    if (kind == "answer" && models::agy::enabled(config))
+        || (kind == "jev" && config.auth_mode == ModelAuthMode::None)
+    {
         Ok(String::new())
     } else if key.trim().is_empty() {
         let saved = state.store.settings().map_err(error)?;
@@ -766,7 +769,11 @@ async fn summarize_search(
         }
         config.reasoning_effort = settings.model_profiles.get(&config.model)
             .and_then(|profile| profile.reasoning_effort);
-        let key = models::secret(&state.data_dir, "answer")?;
+        let key = if models::agy::enabled(&config) {
+            String::new()
+        } else {
+            models::secret(&state.data_dir, "answer")?
+        };
         let plan = models::prepare_search_summary(
             &config, &question, results, settings.answer_context_tokens,
             settings.answer_output_tokens.min(settings.answer_context_tokens / 4),
@@ -987,10 +994,13 @@ async fn execute_query(
             let message = conversation.as_mut().unwrap().messages.last_mut().unwrap();
             let answer = &settings.answer;
             let trace = if !answer.model.trim().is_empty()
-                && (answer.auth_mode == sag_protocol::types::ModelAuthMode::None
+                && (models::agy::enabled(answer)
+                    || answer.auth_mode == sag_protocol::types::ModelAuthMode::None
                     || models::has_secret(&state.data_dir, "answer")?)
             {
-                let key = if answer.auth_mode == sag_protocol::types::ModelAuthMode::None {
+                let key = if models::agy::enabled(answer)
+                    || answer.auth_mode == sag_protocol::types::ModelAuthMode::None
+                {
                     String::new()
                 } else {
                     models::secret(&state.data_dir, "answer")?
@@ -1040,7 +1050,11 @@ async fn execute_query(
         }
         let http = state.model_http.client(&settings.model_proxy)?;
         if let Some(c) = &mut conversation {
-            let answer_key = models::secret(&state.data_dir, "answer")?;
+            let answer_key = if models::agy::enabled(&settings.answer) {
+                String::new()
+            } else {
+                models::secret(&state.data_dir, "answer")?
+            };
             let profile = settings
                 .model_profiles
                 .get(&q.model)
