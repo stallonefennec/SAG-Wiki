@@ -397,6 +397,87 @@ where
     // a looping model is answered instead of re-running the same work.
     let mut repeats = Repeats::new();
     let mut history_text_fallback = false;
+    if models::is_agy_cli(config) && options.sag2_enabled && !message.question.trim().is_empty() {
+        let query: String = message.question.trim().chars().take(2000).collect();
+        message.retrieval_question = query.clone();
+        message.tool_calls.push(ToolCallRecord {
+            id: "agy_prefetch_1".into(),
+            answer_offset: Some(0),
+            query: query.clone(),
+            source_count: 0,
+            elapsed_ms: None,
+            tool_name: None,
+            server_name: None,
+            is_error: false,
+            denied: false,
+            skipped: false,
+            result: None,
+            error: None,
+        });
+        progress(
+            "正在调用 SAG2 检索文件",
+            None,
+            message.tool_calls.len(),
+            Some((message.tool_calls.last().unwrap(), false)),
+        );
+        let tool_started = std::time::Instant::now();
+        let found = search(query.clone()).await;
+        message.tool_calls.last_mut().unwrap().elapsed_ms = Some(tool_started.elapsed().as_millis() as u64);
+        let found = found?;
+        traces.extend(found.trace);
+        let mut sources = vec![];
+        let mut omitted = 0;
+        for candidate in &found.results {
+            if message.evidence.iter().any(|c| c.id == candidate.id) {
+                continue;
+            }
+            let mut proposed = sources.clone();
+            proposed.push(source(message.evidence.len() + 1, candidate));
+            let content = json!({
+                "sag2_retrieved_evidence": proposed,
+                "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。"
+            })
+            .to_string();
+            if sources_fit(&messages, budget, &definitions, &content) {
+                sources = proposed;
+                message.evidence.push(candidate.clone());
+            } else {
+                omitted += 1;
+            }
+        }
+        if sources.is_empty() && omitted > 0 {
+            if let Some(candidate) = found
+                .results
+                .iter()
+                .find(|candidate| !message.evidence.iter().any(|item| item.id == candidate.id))
+            {
+                sources.push(source(message.evidence.len() + 1, candidate));
+                message.evidence.push(candidate.clone());
+                omitted -= 1;
+            }
+        }
+        let kept = message.evidence.len();
+        message.tool_calls.last_mut().unwrap().source_count = kept;
+        messages.push(json!({
+            "role": "user",
+            "content": json!({
+                "sag2_retrieved_evidence": sources,
+                "omitted_sources": omitted,
+                "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。若没有命中相关证据，请直接说明现有知识库未检索到足够依据。"
+            })
+            .to_string()
+        }));
+        let context = message.context.as_mut().unwrap();
+        context.omitted_sources += omitted;
+        context.estimated_input = tokens(&messages, &definitions);
+        progress(
+            "SAG2 检索完成",
+            None,
+            kept,
+            Some((message.tool_calls.last().unwrap(), true)),
+        );
+        final_only = true;
+    }
     loop {
         if cancel.is_cancelled() {
             bail!("已停止")

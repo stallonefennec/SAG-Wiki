@@ -139,6 +139,13 @@ fn content_text(content: &Value) -> String {
     String::new()
 }
 
+const NO_TOOLS_GUARD: &str = "\
+[Execution Mode]
+You are answering inside lucky(知否) in non-interactive text-only mode.
+- NEVER call any local tools, shell commands, file-read/search tools, web tools, or MCP tools.
+- Answer directly in plain text/Markdown using ONLY the conversation and retrieved SAG2 evidence provided below.
+- Cite retrieved evidence using [1], [2] source_id markers. If evidence is insufficient, state what is missing without attempting local searches.";
+
 pub(crate) fn prompt_from_payload(payload: &Value) -> Result<String> {
     let messages = payload["messages"]
         .as_array()
@@ -148,7 +155,7 @@ pub(crate) fn prompt_from_payload(payload: &Value) -> Result<String> {
         anyhow::ensure!(!text.trim().is_empty(), "模型请求内容为空");
         return Ok(text);
     }
-    let mut sections = Vec::new();
+    let mut sections = vec![NO_TOOLS_GUARD.to_owned()];
     for message in messages {
         let role = message["role"].as_str().unwrap_or("user");
         let text = content_text(&message["content"]);
@@ -163,7 +170,7 @@ pub(crate) fn prompt_from_payload(payload: &Value) -> Result<String> {
         };
         sections.push(format!("{header}\n{text}"));
     }
-    anyhow::ensure!(!sections.is_empty(), "模型请求内容为空");
+    anyhow::ensure!(sections.len() > 1, "模型请求内容为空");
     Ok(sections.join("\n\n"))
 }
 
@@ -459,7 +466,10 @@ mod tests {
                 {"role":"user","content":[{"type":"text","text":"Hello"}]}
             ]
         });
-        assert_eq!(prompt_from_payload(&multi).unwrap(), "[System]\nBe concise.\n\n[User]\nHello");
+        let rendered = prompt_from_payload(&multi).unwrap();
+        assert!(rendered.starts_with("[Execution Mode]"));
+        assert!(rendered.contains("NEVER call any local tools"));
+        assert!(rendered.ends_with("[System]\nBe concise.\n\n[User]\nHello"));
     }
 
     #[test]

@@ -944,6 +944,10 @@ async fn chat_turn_inner(
         response_output: vec![],
     })
 }
+pub(crate) fn is_agy_cli(config: &ModelConfig) -> bool {
+    agy::enabled(config)
+}
+
 pub(crate) async fn list_answer_models(
     client: &Client,
     base: &str,
