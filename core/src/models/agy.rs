@@ -1,6 +1,7 @@
 use super::*;
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommandSpec {
@@ -60,7 +61,6 @@ pub(crate) fn enabled(config: &ModelConfig) -> bool {
 
 pub(crate) fn build_command_spec(
     raw_address: &str,
-    prompt: &str,
     model: &str,
     timeout_secs: u64,
 ) -> Result<CommandSpec> {
@@ -69,8 +69,6 @@ pub(crate) fn build_command_spec(
     anyhow::ensure!(!tokens.is_empty(), "请填写 agy CLI 命令（例如 wsl agy 或 agy）");
 
     let mut agy_args = vec![
-        "-p".to_owned(),
-        prompt.to_owned(),
         "--output-format".to_owned(),
         "text".to_owned(),
         "--disable-slash-commands".to_owned(),
@@ -98,8 +96,8 @@ pub(crate) fn build_command_spec(
         let extra_flags = &tokens[agy_pos + 1..];
 
         let mut args: Vec<String> = wsl_flags.iter().map(|s| (*s).to_owned()).collect();
-        args.push("--".to_owned());
-        args.push("bash".to_owned());
+        args.push("--exec".to_owned());
+        args.push("/bin/bash".to_owned());
         args.push("-lc".to_owned());
         if agy_bin.eq_ignore_ascii_case("agy") {
             args.push("exec agy \"$@\"".to_owned());
@@ -175,11 +173,11 @@ async fn run_prompt(
     timeout: u64,
     cancel: &CancellationToken,
 ) -> Result<String> {
-    let spec = build_command_spec(&config.url, prompt, &config.model, timeout)?;
+    let spec = build_command_spec(&config.url, &config.model, timeout)?;
     let mut command = tokio::process::Command::new(&spec.program);
     command
         .args(&spec.args)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -187,7 +185,7 @@ async fn run_prompt(
     {
         command.creation_flags(0x0800_0000);
     }
-    let child = command.spawn().map_err(|err| {
+    let mut child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             anyhow!("未找到 agy CLI 命令（{}），请确认已安装或配置为 wsl agy", spec.program)
         } else {
@@ -195,12 +193,32 @@ async fn run_prompt(
         }
     })?;
 
+    let mut child_stdin = child.stdin.take();
+    let prompt_bytes = prompt.as_bytes().to_vec();
+
     let output = tokio::select! {
         _ = cancel.cancelled() => return Err(cancelled()),
-        res = tokio::time::timeout(Duration::from_secs(timeout.max(1)), child.wait_with_output()) => {
+        res = tokio::time::timeout(Duration::from_secs(timeout.max(1)), async {
+            if let Some(mut stdin) = child_stdin.take() {
+                if let Err(err) = stdin.write_all(&prompt_bytes).await {
+                    if err.kind() != std::io::ErrorKind::BrokenPipe {
+                        return Err(anyhow!("向 agy CLI 写入提示词失败：{err}"));
+                    }
+                }
+                if let Err(err) = stdin.shutdown().await {
+                    if err.kind() != std::io::ErrorKind::BrokenPipe {
+                        return Err(anyhow!("关闭 agy CLI 标准输入失败：{err}"));
+                    }
+                }
+            }
+            child
+                .wait_with_output()
+                .await
+                .map_err(|err| anyhow!("等待 agy CLI 执行结果失败：{err}"))
+        }) => {
             match res {
                 Ok(Ok(output)) => output,
-                Ok(Err(err)) => bail!("等待 agy CLI 执行结果失败：{err}"),
+                Ok(Err(err)) => return Err(err),
                 Err(_) => bail!("agy CLI 执行超时（{} 秒）", timeout.max(1)),
             }
         }
@@ -275,21 +293,18 @@ mod tests {
 
     #[test]
     fn builds_safe_wsl_login_shell_command_without_shell_interpolation() {
-        let prompt = "$(rm -rf /) 'quoted' \"double\"";
-        let spec = build_command_spec("wsl -d Ubuntu-24.04 agy", prompt, "gemini-2.5-pro", 45).unwrap();
+        let spec = build_command_spec("wsl -d Ubuntu-24.04 agy", "gemini-2.5-pro", 45).unwrap();
         assert_eq!(spec.program, "wsl");
         assert_eq!(
             spec.args,
             vec![
                 "-d",
                 "Ubuntu-24.04",
-                "--",
-                "bash",
+                "--exec",
+                "/bin/bash",
                 "-lc",
                 "exec agy \"$@\"",
                 "--",
-                "-p",
-                prompt,
                 "--output-format",
                 "text",
                 "--disable-slash-commands",
@@ -303,13 +318,11 @@ mod tests {
 
     #[test]
     fn omits_model_flag_for_auto_or_default_and_supports_direct_agy() {
-        let spec = build_command_spec("agy", "Reply with OK.", "auto", 30).unwrap();
+        let spec = build_command_spec("agy", "auto", 30).unwrap();
         assert_eq!(spec.program, "agy");
         assert_eq!(
             spec.args,
             vec![
-                "-p",
-                "Reply with OK.",
                 "--output-format",
                 "text",
                 "--disable-slash-commands",

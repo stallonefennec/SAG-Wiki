@@ -66,6 +66,7 @@ it('选择 agy CLI 后默认填入 wsl agy，隐藏密钥输入框并允许免�
  const onSave=await setup();
  await chooseAnswer('agy');
  expect(answerAddress().value).toBe('wsl agy');
+ expect(answerCard().querySelector('textarea')!.value).toBe('auto');
  expect(answerCard().querySelector('input[type=password]')).toBeNull();
 
  api.mockResolvedValue('连接成功');
@@ -73,7 +74,7 @@ it('选择 agy CLI 后默认填入 wsl agy，隐藏密钥输入框并允许免�
  await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({
   kind:'answer',
   key:'',
-  config:expect.objectContaining({url:'wsl agy',model:'first'})
+  config:expect.objectContaining({url:'wsl agy',model:'auto'})
  })));
 
  await input(answerAddress(),'wsl -d Ubuntu-24.04 agy');
