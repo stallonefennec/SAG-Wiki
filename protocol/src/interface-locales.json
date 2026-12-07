@@ -6,42 +6,42 @@
       "format": "zh-CN",
       "docs": "zh",
       "fold": "zh",
-      "tray": { "open": "打开 SAG Wiki", "quit": "退出 SAG Wiki", "quickSearch": "快捷搜索" }
+      "tray": { "open": "打开 lucky(知否)", "quit": "退出 lucky(知否)", "quickSearch": "快捷搜索" }
     },
     "en": {
       "label": "English",
       "format": "en-US",
       "docs": "en",
       "fold": "en",
-      "tray": { "open": "Open SAG Wiki", "quit": "Quit SAG Wiki", "quickSearch": "Quick Search" }
+      "tray": { "open": "Open lucky(知否)", "quit": "Quit lucky(知否)", "quickSearch": "Quick Search" }
     },
     "zh-TW": {
       "label": "繁體中文",
       "format": "zh-TW",
       "docs": "zh-TW",
       "fold": "zh-Hant",
-      "tray": { "open": "開啟 SAG Wiki", "quit": "結束 SAG Wiki", "quickSearch": "快捷搜尋" }
+      "tray": { "open": "開啟 lucky(知否)", "quit": "結束 lucky(知否)", "quickSearch": "快捷搜尋" }
     },
     "ja": {
       "label": "日本語",
       "format": "ja-JP",
       "docs": "ja",
       "fold": "ja",
-      "tray": { "open": "SAG Wiki を開く", "quit": "SAG Wiki を終了", "quickSearch": "ショートカット検索" }
+      "tray": { "open": "lucky(知否) を開く", "quit": "lucky(知否) を終了", "quickSearch": "ショートカット検索" }
     },
     "ko": {
       "label": "한국어",
       "format": "ko-KR",
       "docs": "ko",
       "fold": "ko",
-      "tray": { "open": "SAG Wiki 열기", "quit": "SAG Wiki 종료", "quickSearch": "단축키 검색" }
+      "tray": { "open": "lucky(知否) 열기", "quit": "lucky(知否) 종료", "quickSearch": "단축키 검색" }
     },
     "es": {
       "label": "Español",
       "format": "es",
       "docs": "es",
       "fold": "es",
-      "tray": { "open": "Abrir SAG Wiki", "quit": "Salir de SAG Wiki", "quickSearch": "Búsqueda rápida" }
+      "tray": { "open": "Abrir lucky(知否)", "quit": "Salir de lucky(知否)", "quickSearch": "Búsqueda rápida" }
     }
   }
 }

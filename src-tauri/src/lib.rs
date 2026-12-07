@@ -882,7 +882,7 @@ pub fn run() {
             TrayIconBuilder::with_id("main")
                 .icon(icon)
                 .icon_as_template(cfg!(target_os = "macos"))
-                .tooltip("SAG Wiki")
+                .tooltip("lucky(知否)")
                 .menu(&tray_menu(app.handle(), language)?)
                 .show_menu_on_left_click(!cfg!(target_os = "windows"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -1068,7 +1068,7 @@ pub fn run() {
             ,manage_api
         ])
         .build(tauri::generate_context!())
-        .expect("无法启动 SAG Wiki");
+        .expect("无法启动 lucky(知否)");
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..

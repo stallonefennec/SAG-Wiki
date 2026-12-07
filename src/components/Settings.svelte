@@ -418,9 +418,9 @@
      {#if !web}<QuickSearchSettings/>{/if}
      <section class="settings-group settings-shortcuts">{#each [[$t("搜索文件"),'⌘ / Ctrl + K'],[$t("新建问答"),'⌘ / Ctrl + N'],[$t("保存文档"),'⌘ / Ctrl + S'],[$t("发送或搜索"),'Enter'],[$t("问题换行"),'Shift + Enter'],[$t("引用文件"),'@'],[$t("选择引用"),'↑ ↓ / Enter / Esc']] as [label,key]}<div class="setting-row"><strong>{label}</strong><kbd>{key}</kbd></div>{/each}</section>
     {:else}
-     <section class="settings-about" aria-label={$t('关于 SAG Wiki')}>
+     <section class="settings-about" aria-label={$t('关于 lucky(知否)')}>
       <div class="settings-about-mark">{@html logo}</div>
-      <div class="settings-about-copy"><h3>SAG Wiki</h3><p>{$t("向你的文件提问")}</p>{#if !web}<span>{$t('Tauri + Rust + SQLite')}</span>{/if}</div>
+      <div class="settings-about-copy"><h3>lucky(知否)</h3><p>{$t("向你的文件提问")}</p>{#if !web}<span>{$t('Tauri + Rust + SQLite')}</span>{/if}</div>
       {#if !web||serviceInfo?.version}<span class="settings-about-version">v{web?serviceInfo?.version:appVersion}</span>{/if}
       <div class="settings-about-links"><a href="https://github.com/Zleap-AI/SAG-Wiki" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'project')}>{$t('开源项目')} · GitHub</a><a href="https://zleap.com" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'company')}>{$t('开发公司')} · Zleap</a></div>
      </section>

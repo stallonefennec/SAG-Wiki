@@ -951,7 +951,7 @@ pub(crate) async fn list_answer_models(
     timeout: u64,
 ) -> Result<Vec<String>> {
     if agy::is_cli_address(base) {
-        return Ok(vec!["auto".into()]);
+        return agy::list_models(base, timeout).await;
     }
     let mut url = reqwest::Url::parse(base.trim()).context("问答模型接口地址无效")?;
     anyhow::ensure!(matches!(url.scheme(), "http" | "https") && url.host().is_some(), "问答模型接口地址无效");

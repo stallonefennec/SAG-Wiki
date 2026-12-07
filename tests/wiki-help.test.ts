@@ -40,7 +40,7 @@ beforeEach(async()=>{
   return [];
  });
  app=mount(App,{target:document.body});
- await vi.waitFor(()=>expect(entry()?.textContent).toContain('SAG Wiki 助手'));
+ await vi.waitFor(()=>expect(entry()?.textContent).toContain('lucky(知否) 助手'));
 });
 afterEach(async()=>{
  await unmount(app);
@@ -52,7 +52,7 @@ afterEach(async()=>{
 it('cycles the suggestion on entry, fills it with Tab and sends a typed edit',async()=>{
  entry().click();
  await vi.waitFor(()=>expect(input().value).toBe(''));
- await vi.waitFor(()=>expect(document.querySelector('h1')?.textContent).toBe('SAG Wiki 助手'));
+ await vi.waitFor(()=>expect(document.querySelector('h1')?.textContent).toBe('lucky(知否) 助手'));
  const initial=input().placeholder;
  expect(initial).toBe('怎么添加文件夹？');
  expect(press('Tab').defaultPrevented).toBe(true);
@@ -62,7 +62,7 @@ it('cycles the suggestion on entry, fills it with Tab and sends a typed edit',as
  expect(entry()?.textContent).toContain('切回我的文件');
  expect(back()).toBeNull();
  entry().click();
- await vi.waitFor(()=>expect(entry().textContent).toContain('SAG Wiki 助手'));
+ await vi.waitFor(()=>expect(entry().textContent).toContain('lucky(知否) 助手'));
  entry().click();
  await vi.waitFor(()=>expect(input().placeholder).toBe('怎么配置模型？'));
  input().value='怎么配置本地模型？';
@@ -94,5 +94,5 @@ it('sends the empty input suggestion and opens the local citation at the referen
  back().click();
  await vi.waitFor(()=>expect(entry()?.textContent).toContain('切回我的文件'));
  entry().click();
- await vi.waitFor(()=>expect(entry()?.textContent).toContain('SAG Wiki 助手'));
+ await vi.waitFor(()=>expect(entry()?.textContent).toContain('lucky(知否) 助手'));
 });

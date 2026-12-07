@@ -12,6 +12,11 @@
     ${EndIf}
     !insertmacro CheckIfAppIsRunning "$INSTDIR\bin\sag.exe" "${PRODUCTNAME} (sag.exe)"
   ${EndIf}
+  ${If} ${FileExists} "$PROFILE\.local\bin\sag.exe"
+    nsExec::ExecToLog /TIMEOUT=15000 '"$PROFILE\.local\bin\sag.exe" service stop'
+    Pop $0
+    !insertmacro CheckIfAppIsRunning "$PROFILE\.local\bin\sag.exe" "${PRODUCTNAME} (sag.exe)"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -67,4 +72,9 @@
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro SAG_UPDATE_SHORTCUT_ICON "$DESKTOP\${PRODUCTNAME}.lnk"
   !insertmacro SAG_UPDATE_SHORTCUT_ICON "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  ${If} ${FileExists} "$PROFILE\.local\bin\sag.exe"
+    ${If} ${FileExists} "$INSTDIR\bin\sag.exe"
+      CopyFiles /SILENT "$INSTDIR\bin\sag.exe" "$PROFILE\.local\bin\sag.exe"
+    ${EndIf}
+  ${EndIf}
 !macroend

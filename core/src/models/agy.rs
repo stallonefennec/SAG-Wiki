@@ -273,6 +273,122 @@ pub(super) async fn test_connection(config: &ModelConfig, timeout: u64) -> Resul
     Ok("连接成功".into())
 }
 
+pub(crate) fn build_models_command_spec(raw_address: &str) -> Result<CommandSpec> {
+    let command_text = strip_cli_scheme(raw_address);
+    let tokens: Vec<&str> = command_text.split_whitespace().collect();
+    anyhow::ensure!(!tokens.is_empty(), "请填写 agy CLI 命令（例如 wsl agy 或 agy）");
+
+    if is_wsl_token(tokens[0]) {
+        let agy_pos = tokens
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, tok)| is_agy_token(tok).then_some(idx))
+            .context("WSL 命令中缺少 agy 可执行名（例如 wsl agy）")?;
+        let wsl_flags = &tokens[1..agy_pos];
+        let agy_bin = tokens[agy_pos];
+
+        let mut args: Vec<String> = wsl_flags.iter().map(|s| (*s).to_owned()).collect();
+        args.push("--exec".to_owned());
+        args.push("/bin/bash".to_owned());
+        args.push("-lc".to_owned());
+        if agy_bin.eq_ignore_ascii_case("agy") {
+            args.push("exec agy \"$@\"".to_owned());
+            args.push("--".to_owned());
+        } else {
+            args.push("exec \"$0\" \"$@\"".to_owned());
+            args.push(agy_bin.to_owned());
+        }
+        args.push("models".to_owned());
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args,
+        })
+    } else {
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args: vec!["models".to_owned()],
+        })
+    }
+}
+
+pub(crate) fn parse_models_output(stdout: &str) -> Vec<String> {
+    let mut models = vec!["auto".to_owned()];
+    let mut seen = std::collections::HashSet::new();
+    seen.insert("auto".to_owned());
+
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let candidate = if let Some((id, _label)) = line.split_once('\t') {
+            id.trim()
+        } else if !line.contains(char::is_whitespace) {
+            line
+        } else {
+            continue;
+        };
+        if candidate.is_empty()
+            || !candidate
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+        {
+            continue;
+        }
+        if seen.insert(candidate.to_owned()) {
+            models.push(candidate.to_owned());
+        }
+    }
+    models
+}
+
+pub(super) async fn list_models(raw_address: &str, timeout: u64) -> Result<Vec<String>> {
+    let spec = build_models_command_spec(raw_address)?;
+    let mut command = tokio::process::Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        command.creation_flags(0x0800_0000);
+    }
+    let child = command.spawn().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            anyhow!("未找到 agy CLI 命令（{}），请确认已安装或配置为 wsl agy", spec.program)
+        } else {
+            anyhow!("启动 agy CLI 获取模型列表失败：{err}")
+        }
+    })?;
+
+    let timeout_secs = timeout.max(15);
+    let output = match tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(err)) => bail!("等待 agy CLI 获取模型列表失败：{err}"),
+        Err(_) => bail!("获取 agy CLI 模型列表超时（{timeout_secs} 秒）"),
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !output.status.success() {
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.trim().is_empty() {
+            stdout.trim().to_owned()
+        } else {
+            "无错误输出".to_owned()
+        };
+        match output.status.code() {
+            Some(code) => bail!("获取 agy CLI 模型列表失败（退出码 {code}）：{detail}"),
+            None => bail!("获取 agy CLI 模型列表被中断：{detail}"),
+        }
+    }
+    Ok(parse_models_output(&stdout))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +460,34 @@ mod tests {
             ]
         });
         assert_eq!(prompt_from_payload(&multi).unwrap(), "[System]\nBe concise.\n\n[User]\nHello");
+    }
+
+    #[test]
+    fn builds_safe_models_command_spec_for_wsl_and_direct_agy() {
+        let wsl_spec = build_models_command_spec("wsl -d Ubuntu-24.04 agy").unwrap();
+        assert_eq!(wsl_spec.program, "wsl");
+        assert_eq!(
+            wsl_spec.args,
+            vec!["-d", "Ubuntu-24.04", "--exec", "/bin/bash", "-lc", "exec agy \"$@\"", "--", "models"]
+        );
+
+        let direct_spec = build_models_command_spec("agy").unwrap();
+        assert_eq!(direct_spec.program, "agy");
+        assert_eq!(direct_spec.args, vec!["models"]);
+    }
+
+    #[test]
+    fn parses_agy_models_output_and_skips_status_lines() {
+        let sample = "\
+Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-medium\tGemini 4 Neon (Medium)
+gemini-4-neon-high\tGemini 4 Neon (High)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+";
+        assert_eq!(
+            parse_models_output(sample),
+            vec!["auto", "gemini-4-neon-high", "gemini-4-neon-medium", "claude-opus-5-5-high"]
+        );
     }
 }

@@ -3,7 +3,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SAG Wiki",
+        "title": "lucky(知否)",
         "width": 1280,
         "height": 850,
         "minWidth": 440,
@@ -12,7 +12,7 @@
       },
       {
         "label": "quick-search",
-        "title": "SAG Wiki — Quick Search",
+        "title": "lucky(知否) — Quick Search",
         "url": "index.html?quick-search",
         "width": 900,
         "height": 520,

@@ -314,7 +314,7 @@ pub async fn install_app_update(
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("更新已安装，无法自动重启。请重新打开 SAG Wiki：{e}"))?;
+            .map_err(|e| format!("更新已安装，无法自动重启。请重新打开 lucky(知否)：{e}"))?;
         app.exit(0);
     }
     #[cfg(not(any(windows, target_os = "macos")))]
