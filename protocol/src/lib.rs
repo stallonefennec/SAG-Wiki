@@ -21,6 +21,7 @@ pub use retrieval::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use types::*;
+pub use types::{AgyUsage, AgyUsageBucket, AgyUsageGroup, MistakeRule};
 
 pub const RETRIEVAL_VERSION: u8 = 10;
 pub const BUILD_ID: &str = env!("SAG_BUILD_ID");
@@ -429,6 +430,9 @@ pub enum Operation {
         #[serde(default)]
         model_proxy: Option<types::ModelProxy>,
     },
+    AgyUsage {
+        config: ModelConfig,
+    },
     TestMcp {
         server: McpServer,
         credentials: Option<McpCredentials>,
@@ -552,6 +556,7 @@ pub enum Output {
     Evidence(ExploreEvidence),
     Note(crate::types::NoteDetail),
     Notes(Vec<crate::types::NoteSummary>),
+    AgyUsage(AgyUsage),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

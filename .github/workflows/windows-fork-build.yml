@@ -59,6 +59,7 @@ jobs:
           CARGO_PROFILE_DEV_PACKAGE_TOKENX_RS_OPT_LEVEL: '0'
         run: |
           cargo test --locked --manifest-path core/Cargo.toml --lib agent::tests::agy_cli_prefetches_builtin_sag_mcp_evidence -- --nocapture
+          cargo test --locked --manifest-path core/Cargo.toml --lib agent::tests::mistake_rules_are_injected_globally -- --nocapture
           cargo test --locked --manifest-path core/Cargo.toml --lib models::agy -- --nocapture
           cargo test --locked --manifest-path core/Cargo.toml --lib update_source_migration -- --nocapture
 

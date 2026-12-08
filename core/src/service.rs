@@ -1144,6 +1144,7 @@ async fn execute_query(
                     sag2_enabled: false,
                     system_prompt: &profile.system_prompt,
                     mcp: Some(&mcp),
+                    mistake_rules: &settings.mistake_rules,
                 },
                 |_| async { anyhow::bail!("本地工具应通过内置 SAG MCP 调用") },
                 |tool, arguments| request_tool_approval(state, app, &q.id, tool, arguments, cancel),
@@ -1845,6 +1846,9 @@ impl Service {
                     &key,
                     settings.timeout_secs,
                 ).await.map_err(error)?)
+            }
+            Op::AgyUsage { config } => {
+                Out::AgyUsage(models::agy::fetch_usage(&config).await.map_err(error)?)
             }
             Op::TestMcp {
                 server,

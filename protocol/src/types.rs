@@ -406,6 +406,56 @@ impl From<ModelProxyWire> for ModelProxy {
     }
 }
 
+fn default_mistake_rule_enabled() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MistakeRule {
+    pub id: String,
+    #[serde(default)]
+    pub wrong: String,
+    pub correction: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default = "default_mistake_rule_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgyUsageBucket {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub window: String,
+    pub remaining_fraction: f64,
+    #[serde(default)]
+    pub reset_time: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgyUsageGroup {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub buckets: Vec<AgyUsageBucket>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgyUsage {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub groups: Vec<AgyUsageGroup>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EditorOpenMode {
@@ -474,6 +524,8 @@ pub struct Settings {
     #[serde(default)]
     pub notes: NoteSettings,
     pub chat_import_folder: Option<String>,
+    #[serde(default)]
+    pub mistake_rules: Vec<MistakeRule>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -538,6 +590,7 @@ impl Default for Settings {
             mcp_servers: vec![],
             notes: NoteSettings::default(),
             chat_import_folder: None,
+            mistake_rules: Vec::new(),
         }
     }
 }

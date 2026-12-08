@@ -485,6 +485,7 @@ remote!(runtime_schema() => RuntimeSchema);
 remote!(test_model(kind:String,config:ModelConfig,key:String,model_proxy:Option<ModelProxy>) => TestModel);
 remote!(test_proxy_connection(proxy:ModelProxy) => TestProxyConnection);
 remote!(list_answer_models(config:ModelConfig,key:String,model_proxy:Option<ModelProxy>) => ListAnswerModels);
+remote!(agy_usage(config:ModelConfig) => AgyUsage);
 remote!(test_mcp(server:McpServer,credentials:Option<McpCredentials>) => TestMcp);
 remote!(resolve_tool_approval(id:String,allow:bool) => ResolveToolApproval);
 remote!(list_conversations() => ListConversations);
@@ -1035,6 +1036,7 @@ pub fn run() {
             save_settings,
             test_model,
             list_answer_models,
+            agy_usage,
             runtime_schema,
             mineru_schema,
             test_mineru,

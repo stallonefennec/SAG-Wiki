@@ -396,6 +396,118 @@ pub(super) async fn list_models(raw_address: &str, timeout: u64) -> Result<Vec<S
     Ok(parse_models_output(&stdout))
 }
 
+pub(crate) fn build_usage_command_spec(raw_address: &str) -> Result<CommandSpec> {
+    let command_text = strip_cli_scheme(raw_address);
+    let tokens: Vec<&str> = command_text.split_whitespace().collect();
+    anyhow::ensure!(!tokens.is_empty(), "请填写 agy CLI 命令（例如 wsl agy 或 agy）");
+
+    if is_wsl_token(tokens[0]) {
+        let agy_pos = tokens
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, tok)| is_agy_token(tok).then_some(idx))
+            .context("WSL 命令中缺少 agy 可执行名（例如 wsl agy）")?;
+        let wsl_flags = &tokens[1..agy_pos];
+        let agy_bin = tokens[agy_pos];
+
+        let mut args: Vec<String> = wsl_flags.iter().map(|s| (*s).to_owned()).collect();
+        args.push("--exec".to_owned());
+        args.push("/bin/bash".to_owned());
+        args.push("-lc".to_owned());
+        if agy_bin.eq_ignore_ascii_case("agy") {
+            args.push("exec agy \"$@\"".to_owned());
+            args.push("--".to_owned());
+        } else {
+            args.push("exec \"$0\" \"$@\"".to_owned());
+            args.push(agy_bin.to_owned());
+        }
+        args.push("usage".to_owned());
+        args.push("--json".to_owned());
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args,
+        })
+    } else {
+        Ok(CommandSpec {
+            program: tokens[0].to_owned(),
+            args: vec!["usage".to_owned(), "--json".to_owned()],
+        })
+    }
+}
+
+pub(crate) fn parse_usage_output(stdout: &str) -> Result<sag_protocol::AgyUsage> {
+    let trimmed = stdout.trim();
+    anyhow::ensure!(!trimmed.is_empty(), "agy usage 未返回任何输出");
+    let value: Value = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(_) => {
+            let start = trimmed.find('{').context("agy usage 输出不是有效的 JSON")?;
+            let end = trimmed.rfind('}').context("agy usage 输出不是有效的 JSON")?;
+            anyhow::ensure!(end >= start, "agy usage 输出不是有效的 JSON");
+            serde_json::from_str(&trimmed[start..=end]).context("解析 agy usage JSON 失败")?
+        }
+    };
+    if let Some(status) = value.get("status").and_then(Value::as_str) {
+        anyhow::ensure!(
+            status.eq_ignore_ascii_case("SUCCESS"),
+            "agy usage 返回非成功状态：{status}"
+        );
+    }
+    let data = value
+        .pointer("/command/data")
+        .or_else(|| value.get("data"))
+        .unwrap_or(&value);
+    serde_json::from_value(data.clone()).context("解析 agy usage 数据结构失败")
+}
+
+pub async fn fetch_usage(config: &ModelConfig) -> Result<sag_protocol::AgyUsage> {
+    anyhow::ensure!(is_cli_address(&config.url), "当前模型地址不是 agy CLI");
+    let spec = build_usage_command_spec(&config.url)?;
+    let mut command = tokio::process::Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        command.creation_flags(0x0800_0000);
+    }
+    let child = command.spawn().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            anyhow!("未找到 agy CLI 命令（{}），请确认已安装或配置为 wsl agy", spec.program)
+        } else {
+            anyhow!("启动 agy CLI 获取额度失败：{err}")
+        }
+    })?;
+
+    let timeout_secs = 15;
+    let output = match tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(err)) => bail!("等待 agy CLI 获取额度失败：{err}"),
+        Err(_) => bail!("获取 agy CLI 额度超时（{timeout_secs} 秒）"),
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !output.status.success() {
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.trim().is_empty() {
+            stdout.trim().to_owned()
+        } else {
+            "无错误输出".to_owned()
+        };
+        match output.status.code() {
+            Some(code) => bail!("获取 agy CLI 额度失败（退出码 {code}）：{detail}"),
+            None => bail!("获取 agy CLI 额度被中断：{detail}"),
+        }
+    }
+    parse_usage_output(&stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +611,58 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
             parse_models_output(sample),
             vec!["auto", "gemini-4-neon-high", "gemini-4-neon-medium", "claude-opus-5-5-high"]
         );
+    }
+
+    #[test]
+    fn build_usage_command_spec_handles_wsl_and_native() {
+        let wsl_spec = build_usage_command_spec("wsl -d Ubuntu-24.04 agy").unwrap();
+        assert_eq!(wsl_spec.program, "wsl");
+        assert_eq!(
+            wsl_spec.args,
+            vec!["-d", "Ubuntu-24.04", "--exec", "/bin/bash", "-lc", "exec agy \"$@\"", "--", "usage", "--json"]
+        );
+
+        let direct_spec = build_usage_command_spec("agy").unwrap();
+        assert_eq!(direct_spec.program, "agy");
+        assert_eq!(direct_spec.args, vec!["usage", "--json"]);
+    }
+
+    #[test]
+    fn parse_usage_output_parses_groups_and_buckets() {
+        let sample = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "description": "Current usage quotas",
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "description": "Shared across Gemini",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "description": "Weekly quota",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.25727,
+                                    "reset_time": "2026-12-13T00:43:24Z"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let parsed = parse_usage_output(sample).unwrap();
+        assert_eq!(parsed.description, "Current usage quotas");
+        assert_eq!(parsed.groups.len(), 1);
+        assert_eq!(parsed.groups[0].name, "Gemini Models");
+        assert_eq!(parsed.groups[0].buckets.len(), 1);
+        let bucket = &parsed.groups[0].buckets[0];
+        assert_eq!(bucket.id, "gemini-weekly");
+        assert_eq!(bucket.window, "weekly");
+        assert!((bucket.remaining_fraction - 0.25727).abs() < 1e-6);
+        assert_eq!(bucket.reset_time, "2026-12-13T00:43:24Z");
     }
 }
