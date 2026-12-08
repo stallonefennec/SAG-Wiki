@@ -118,7 +118,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(el.closest('input,textarea,[contenteditable="true"],.selection-popover'))return false;
   return !!el.closest('.chat-log,.source-dialog .citation-document,.source-dialog .citation-body,.source-dialog');
  }
- function updateSelectionBar(){
+ function updateSelectionBar(event?:Event){
+  if(event?.target instanceof Element&&event.target.closest('.selection-popover'))return;
   if(mistakeDraft||settingsOpen||onboardingOpen){selectionBar=null;return;}
   const sel=window.getSelection();
   if(!sel||sel.isCollapsed||sel.rangeCount===0){selectionBar=null;return;}
@@ -127,23 +128,25 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(!selectionAllowedNode(sel.anchorNode)||!selectionAllowedNode(sel.focusNode)){selectionBar=null;return;}
   const rect=sel.getRangeAt(0).getBoundingClientRect();
   if(!rect||(!rect.width&&!rect.height)){selectionBar=null;return;}
-  const top=Math.max(12,rect.top-44);
+  const top=rect.top>=96?rect.top-44:Math.min(Math.max(52,rect.bottom+8),Math.max(52,window.innerHeight-48));
   const left=Math.min(Math.max(96,rect.left+rect.width/2),Math.max(96,window.innerWidth-96));
   selectionBar={text,top,left};
  }
- function quoteSelectedText(){
-  if(!selectionBar)return;
-  quotedText=selectionBar.text;
+ function quoteSelectedText(text?:string){
+  const picked=(text??selectionBar?.text??'').trim();
+  if(!picked)return;
+  quotedText=picked;
   selectionBar=null;
   window.getSelection()?.removeAllRanges();
   if(source)source=null;
   if(view!=='ask')view='ask';
   void tick().then(()=>askInput?.focus({preventScroll:true}));
  }
- function correctSelectedText(){
-  if(!selectionBar)return;
+ function correctSelectedText(text?:string){
+  const picked=(text??selectionBar?.text??'').trim();
+  if(!picked)return;
   mistakeError='';
-  mistakeDraft={wrong:selectionBar.text,correction:'',tag:''};
+  mistakeDraft={wrong:picked,correction:'',tag:''};
   selectionBar=null;
   window.getSelection()?.removeAllRanges();
  }
@@ -1198,9 +1201,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 </style>
 
 {#if selectionBar}
- <div class="selection-popover" role="toolbar" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`}>
-  <Button.Root type="button" class="selection-action" onmousedown={(e:MouseEvent)=>e.preventDefault()} onclick={quoteSelectedText}>{@html icon('blockquote')}<span>{$t('引用')}</span></Button.Root>
-  <Button.Root type="button" class="selection-action" onmousedown={(e:MouseEvent)=>e.preventDefault()} onclick={correctSelectedText}>{@html icon('alert')}<span>{$t('纠错')}</span></Button.Root>
+ <div class="selection-popover" role="toolbar" tabindex="-1" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`} on:pointerdown|preventDefault|stopPropagation={()=>{}} on:mousedown|preventDefault|stopPropagation={()=>{}}>
+  <button type="button" class="selection-action" on:mousedown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)}>{@html icon('blockquote')}<span>{$t('引用')}</span></button>
+  <button type="button" class="selection-action" on:mousedown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)}>{@html icon('alert')}<span>{$t('纠错')}</span></button>
  </div>
 {/if}
 {#if mistakeDraft}

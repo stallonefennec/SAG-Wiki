@@ -200,12 +200,19 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  expect(runQueries[0].question).toBe('> 违约金按日万分之五计算\n\n请按合同补充协议重新核对');
  expect(document.querySelector('.quote-preview')).toBeNull();
 
- // 2) 再次划词点击「纠错」，原地弹窗保存至全局 settings.mistake_rules
+ // 2) 再次划词后在浮条容器 mousedown 不应销毁浮条，且在「纠错」按钮上触发真实 mousedown 即打开弹窗
  mockSelection(textNode, '违约金按日万分之五计算');
  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
  await tick();
+ const popoverEl = document.querySelector<HTMLElement>('.selection-popover')!;
+ const containerDown = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+ popoverEl.dispatchEvent(containerDown);
+ expect(containerDown.defaultPrevented).toBe(true);
+ expect(document.querySelector('.selection-popover')).not.toBeNull();
  const correctBtn = [...document.querySelectorAll<HTMLButtonElement>('.selection-popover .selection-action')][1];
- correctBtn.click();
+ const btnDown = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+ correctBtn.dispatchEvent(btnDown);
+ expect(btnDown.defaultPrevented).toBe(true);
  await tick();
 
  const modal = document.querySelector<HTMLElement>('.mistake-dialog');

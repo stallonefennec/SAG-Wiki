@@ -634,8 +634,8 @@ input,select,textarea{font-size:var(--text-ui)}
 }
 
 /* Selection popover (Quote / Correct) */
-.selection-popover{position:fixed;z-index:80;transform:translateX(-50%);display:inline-flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--color-rule);border-radius:999px;background:var(--color-paper);box-shadow:0 8px 24px var(--color-shadow)}
-.selection-action{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;color:var(--color-ink);font-size:var(--text-caption);font-weight:500}
+.selection-popover{position:fixed;z-index:200;transform:translateX(-50%);display:inline-flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--color-rule);border-radius:999px;background:var(--color-paper);box-shadow:0 8px 24px var(--color-shadow);user-select:none;-webkit-user-select:none;-webkit-app-region:no-drag;pointer-events:auto}
+.selection-action{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--color-ink);font-size:var(--text-caption);font-weight:500;cursor:pointer;user-select:none;-webkit-user-select:none}
 .selection-action:hover{background:var(--color-hover)}
 .selection-action>.icon{width:14px;height:14px;color:var(--color-secondary)}
 
