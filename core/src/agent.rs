@@ -2425,6 +2425,7 @@ mod tests {
                     sag2_enabled: true,
                     system_prompt: "只使用简体中文，回答保持简洁。",
                     mcp: None,
+                    mistake_rules: &[],
                 },
                 |_| async {
                     Ok(SearchOutput {
@@ -2486,6 +2487,7 @@ mod tests {
                     sag2_enabled: true,
                     system_prompt: "",
                     mcp: Some(&session),
+                    mistake_rules: &[],
                 },
                 |_| async {
                     Ok(SearchOutput {
@@ -4091,7 +4093,7 @@ mod tests {
 
         let (config, requests) = server(vec![vec![json!({"content":"已遵守全局错题本。"})]]);
         let mut m = message();
-        m.scope = "other-case-folder".into();
+        m.scope = vec!["other-case-folder".into()];
         super::answer(
             &reqwest::Client::new(),
             &config,
