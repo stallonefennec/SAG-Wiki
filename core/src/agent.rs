@@ -397,86 +397,192 @@ where
     // a looping model is answered instead of re-running the same work.
     let mut repeats = Repeats::new();
     let mut history_text_fallback = false;
-    if models::is_agy_cli(config) && options.sag2_enabled && !message.question.trim().is_empty() {
+    if models::is_agy_cli(config) && !message.question.trim().is_empty() {
         let query: String = message.question.trim().chars().take(2000).collect();
-        message.retrieval_question = query.clone();
-        message.tool_calls.push(ToolCallRecord {
-            id: "agy_prefetch_1".into(),
-            answer_offset: Some(0),
-            query: query.clone(),
-            source_count: 0,
-            elapsed_ms: None,
-            tool_name: None,
-            server_name: None,
-            is_error: false,
-            denied: false,
-            skipped: false,
-            result: None,
-            error: None,
-        });
-        progress(
-            "正在调用 SAG2 检索文件",
-            None,
-            message.tool_calls.len(),
-            Some((message.tool_calls.last().unwrap(), false)),
-        );
-        let tool_started = std::time::Instant::now();
-        let found = search(query.clone()).await;
-        message.tool_calls.last_mut().unwrap().elapsed_ms = Some(tool_started.elapsed().as_millis() as u64);
-        let found = found?;
-        traces.extend(found.trace);
-        let mut sources = vec![];
-        let mut omitted = 0;
-        for candidate in &found.results {
-            if message.evidence.iter().any(|c| c.id == candidate.id) {
-                continue;
-            }
-            let mut proposed = sources.clone();
-            proposed.push(source(message.evidence.len() + 1, candidate));
-            let content = json!({
-                "sag2_retrieved_evidence": proposed,
-                "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。"
-            })
-            .to_string();
-            if sources_fit(&messages, budget, &definitions, &content) {
-                sources = proposed;
-                message.evidence.push(candidate.clone());
+        if let Some(mcp) = options.mcp.filter(|session| session.tool("sag2_search").is_some()) {
+            let tool = mcp.tool("sag2_search").unwrap().clone();
+            let arguments = json!({"query": query});
+            message.retrieval_question = query.clone();
+            message.tool_calls.push(ToolCallRecord {
+                id: "agy_prefetch_1".into(),
+                answer_offset: Some(0),
+                query: serde_json::to_string_pretty(&arguments)?,
+                source_count: 0,
+                elapsed_ms: None,
+                tool_name: Some(tool.name.clone()),
+                server_name: Some(tool.server_name.clone()),
+                is_error: false,
+                denied: false,
+                skipped: false,
+                result: None,
+                error: None,
+            });
+            progress(
+                &format!("正在调用 {}", tool.server_name),
+                None,
+                message.tool_calls.len(),
+                Some((message.tool_calls.last().unwrap(), false)),
+            );
+            let tool_started = std::time::Instant::now();
+            let result = mcp.call("sag2_search", arguments, cancel).await?;
+            message.tool_calls.last_mut().unwrap().elapsed_ms = Some(tool_started.elapsed().as_millis() as u64);
+            let mut sources = vec![];
+            let mut omitted = 0;
+            if result["isError"] != true {
+                let output: crate::sag_mcp::Output = serde_json::from_value(result["structuredContent"].clone())
+                    .context("SAG MCP 返回格式无效")?;
+                traces.extend(output.trace);
+                let mut proposed = message.evidence.clone();
+                let first_source = output.sources.first().cloned();
+                for candidate in output.sources {
+                    let existing = proposed.iter().position(|item| {
+                        item.path == candidate.path
+                            && item.hash == candidate.hash
+                            && item.source_spans == candidate.source_spans
+                            && item.content == candidate.content
+                    });
+                    let source_id = existing.map_or(proposed.len() + 1, |index| index + 1);
+                    let mut next = sources.clone();
+                    next.push(source(source_id, &candidate));
+                    let content = json!({
+                        "sag2_retrieved_evidence": next,
+                        "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。"
+                    })
+                    .to_string();
+                    if sources_fit(&messages, budget, &definitions, &content) {
+                        if existing.is_none() {
+                            proposed.push(candidate);
+                        }
+                        sources = next;
+                    } else {
+                        omitted += 1;
+                    }
+                }
+                if sources.is_empty() && omitted > 0 {
+                    if let Some(candidate) = first_source {
+                        let existing = proposed.iter().position(|item| {
+                            item.path == candidate.path
+                                && item.hash == candidate.hash
+                                && item.source_spans == candidate.source_spans
+                                && item.content == candidate.content
+                        });
+                        let source_id = existing.map_or(proposed.len() + 1, |index| index + 1);
+                        sources.push(source(source_id, &candidate));
+                        if existing.is_none() {
+                            proposed.push(candidate);
+                        }
+                        omitted -= 1;
+                    }
+                }
+                message.evidence = proposed;
             } else {
-                omitted += 1;
+                let record = message.tool_calls.last_mut().unwrap();
+                record.is_error = true;
+                record.error = Some(result.to_string());
             }
-        }
-        if sources.is_empty() && omitted > 0 {
-            if let Some(candidate) = found
-                .results
-                .iter()
-                .find(|candidate| !message.evidence.iter().any(|item| item.id == candidate.id))
-            {
-                sources.push(source(message.evidence.len() + 1, candidate));
-                message.evidence.push(candidate.clone());
-                omitted -= 1;
+            let kept = message.evidence.len();
+            let record = message.tool_calls.last_mut().unwrap();
+            record.source_count = kept;
+            record.result = Some(result);
+            messages.push(json!({
+                "role": "user",
+                "content": json!({
+                    "sag2_retrieved_evidence": sources,
+                    "omitted_sources": omitted,
+                    "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。若没有命中相关证据，请直接说明现有知识库未检索到足够依据。"
+                })
+                .to_string()
+            }));
+            let context = message.context.as_mut().unwrap();
+            context.omitted_sources += omitted;
+            context.estimated_input = tokens(&messages, &definitions);
+            progress(
+                "SAG2 检索完成",
+                None,
+                kept,
+                Some((message.tool_calls.last().unwrap(), true)),
+            );
+            final_only = true;
+        } else if options.sag2_enabled {
+            message.retrieval_question = query.clone();
+            message.tool_calls.push(ToolCallRecord {
+                id: "agy_prefetch_1".into(),
+                answer_offset: Some(0),
+                query: query.clone(),
+                source_count: 0,
+                elapsed_ms: None,
+                tool_name: None,
+                server_name: None,
+                is_error: false,
+                denied: false,
+                skipped: false,
+                result: None,
+                error: None,
+            });
+            progress(
+                "正在调用 SAG2 检索文件",
+                None,
+                message.tool_calls.len(),
+                Some((message.tool_calls.last().unwrap(), false)),
+            );
+            let tool_started = std::time::Instant::now();
+            let found = search(query.clone()).await;
+            message.tool_calls.last_mut().unwrap().elapsed_ms = Some(tool_started.elapsed().as_millis() as u64);
+            let found = found?;
+            traces.extend(found.trace);
+            let mut sources = vec![];
+            let mut omitted = 0;
+            for candidate in &found.results {
+                if message.evidence.iter().any(|c| c.id == candidate.id) {
+                    continue;
+                }
+                let mut proposed = sources.clone();
+                proposed.push(source(message.evidence.len() + 1, candidate));
+                let content = json!({
+                    "sag2_retrieved_evidence": proposed,
+                    "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。"
+                })
+                .to_string();
+                if sources_fit(&messages, budget, &definitions, &content) {
+                    sources = proposed;
+                    message.evidence.push(candidate.clone());
+                } else {
+                    omitted += 1;
+                }
             }
+            if sources.is_empty() && omitted > 0 {
+                if let Some(candidate) = found
+                    .results
+                    .iter()
+                    .find(|candidate| !message.evidence.iter().any(|item| item.id == candidate.id))
+                {
+                    sources.push(source(message.evidence.len() + 1, candidate));
+                    message.evidence.push(candidate.clone());
+                    omitted -= 1;
+                }
+            }
+            let kept = message.evidence.len();
+            message.tool_calls.last_mut().unwrap().source_count = kept;
+            messages.push(json!({
+                "role": "user",
+                "content": json!({
+                    "sag2_retrieved_evidence": sources,
+                    "omitted_sources": omitted,
+                    "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。若没有命中相关证据，请直接说明现有知识库未检索到足够依据。"
+                })
+                .to_string()
+            }));
+            let context = message.context.as_mut().unwrap();
+            context.omitted_sources += omitted;
+            context.estimated_input = tokens(&messages, &definitions);
+            progress(
+                "SAG2 检索完成",
+                None,
+                kept,
+                Some((message.tool_calls.last().unwrap(), true)),
+            );
+            final_only = true;
         }
-        let kept = message.evidence.len();
-        message.tool_calls.last_mut().unwrap().source_count = kept;
-        messages.push(json!({
-            "role": "user",
-            "content": json!({
-                "sag2_retrieved_evidence": sources,
-                "omitted_sources": omitted,
-                "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。若没有命中相关证据，请直接说明现有知识库未检索到足够依据。"
-            })
-            .to_string()
-        }));
-        let context = message.context.as_mut().unwrap();
-        context.omitted_sources += omitted;
-        context.estimated_input = tokens(&messages, &definitions);
-        progress(
-            "SAG2 检索完成",
-            None,
-            kept,
-            Some((message.tool_calls.last().unwrap(), true)),
-        );
-        final_only = true;
     }
     loop {
         if cancel.is_cancelled() {
@@ -1298,6 +1404,86 @@ mod tests {
         }
         assert_eq!(copies, 1, "重复读取同一原文时，模型只收到一份正文");
         assert!(message.tool_calls.iter().all(|call| call.result.as_ref().unwrap()["structuredContent"]["sources"][0]["content"] == "needle a.b\r\n"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn agy_cli_prefetches_builtin_sag_mcp_evidence() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, tools, root) = crate::sag_mcp::tests::fixture();
+        let case_file = root.join("case-17441.md");
+        std::fs::write(
+            &case_file,
+            "# 17441号案件原告证据\n\n原告提交物业服务合同与欠费明细，主张2023年至2024年物业费合计18600元。\n",
+        )
+        .unwrap();
+        tools.store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+
+        let capture_path = dir.path().join("captured_stdin.txt");
+        let mock_agy = dir.path().join("agy");
+        let script = format!(
+            "#!/bin/sh\ncat > '{}'\nprintf '基于证据 [1]，原告主张物业费18600元，建议围绕合同效力与服务瑕疵答辩。'\n",
+            capture_path.display()
+        );
+        std::fs::write(&mock_agy, script).unwrap();
+        std::fs::set_permissions(&mock_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let config = ModelConfig {
+            url: mock_agy.to_string_lossy().into_owned(),
+            model: "auto".into(),
+            models: vec!["auto".into()],
+            ..ModelConfig::default()
+        };
+        let mut session = McpSession::open(
+            vec![],
+            &tools.http.client(&tools.settings.model_proxy).unwrap(),
+            5,
+            &tools.cancel,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        session.attach_sag(tools.clone()).await.unwrap();
+
+        let mut current = message();
+        current.question = "基于17441号案件原告提交的证据，给我一个简短的答辩思路".into();
+        super::answer(
+            &tools.http.client(&tools.settings.model_proxy).unwrap(),
+            &config,
+            "",
+            &mut current,
+            &[],
+            16384,
+            512,
+            15,
+            &tools.cancel,
+            AgentOptions {
+                sag2_enabled: false,
+                mcp: Some(&session),
+                ..Default::default()
+            },
+            |_| async { panic!("Legacy search must not run when builtin SAG MCP is attached") },
+            |_, _| async { panic!("Read-only built-in SAG tools need no approval") },
+            |_, _, _, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert!(!current.evidence.is_empty(), "agy CLI must receive pre-retrieved SAG MCP evidence");
+        assert!(
+            current.evidence.iter().any(|item| item.content.contains("18600")),
+            "retrieved evidence must contain 17441 case content"
+        );
+        assert_eq!(current.tool_calls.len(), 1);
+        assert_eq!(current.tool_calls[0].server_name.as_deref(), Some("SAG"));
+        assert!(current.tool_calls[0].source_count >= 1);
+        assert!(current.answer.contains("18600"));
+
+        let captured = std::fs::read_to_string(&capture_path).unwrap();
+        assert!(captured.contains("[Execution Mode]"));
+        assert!(captured.contains("NEVER call any local tools"));
+        assert!(captured.contains("18600"));
     }
     #[cfg(target_os = "macos")]
     #[tokio::test]
