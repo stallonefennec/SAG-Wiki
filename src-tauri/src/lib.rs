@@ -84,6 +84,7 @@ fn output_value(output: Output) -> CommandResult<serde_json::Value> {
         Evidence(value) => serde_json::to_value(value).map_err(error)?,
         Note(value) => serde_json::to_value(value).map_err(error)?,
         Notes(value) => serde_json::to_value(value).map_err(error)?,
+        AgyUsage(value) => serde_json::to_value(value).map_err(error)?,
     };
     Ok(value)
 }
