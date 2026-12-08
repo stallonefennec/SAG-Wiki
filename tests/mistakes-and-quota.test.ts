@@ -200,11 +200,16 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  expect(runQueries[0].question).toBe('> 违约金按日万分之五计算\n\n请按合同补充协议重新核对');
  expect(document.querySelector('.quote-preview')).toBeNull();
 
- // 2) 再次划词后在浮条容器 mousedown 不应销毁浮条，且在「纠错」按钮上触发 pointerdown 即打开弹窗
- mockSelection(textNode, '违约金按日万分之五计算');
+ // 2) 再次划词后即使触发 selectionchange 且选区折叠，浮条仍保持显示并用已缓存文本完成纠错
+ const sel = mockSelection(textNode, '违约金按日万分之五计算');
  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
  await tick();
+ sel.isCollapsed = true;
+ sel.toString = () => '';
+ document.dispatchEvent(new Event('selectionchange'));
+ await tick();
  const popoverEl = document.querySelector<HTMLElement>('.selection-popover')!;
+ expect(popoverEl).not.toBeNull();
  const containerDown = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
  popoverEl.dispatchEvent(containerDown);
  expect(containerDown.defaultPrevented).toBe(true);
@@ -231,6 +236,16 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
   enabled: true,
  });
  expect('scope' in currentSettings.mistake_rules![0]).toBe(false);
+
+ // 3) 等纠错弹窗关闭后再次划词，验证点击浮条外部 mousedown 才关闭浮条
+ await vi.waitFor(() => expect(document.querySelector('.mistake-dialog')).toBeNull());
+ mockSelection(textNode, '违约金按日万分之五计算');
+ document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+ await tick();
+ expect(document.querySelector('.selection-popover')).not.toBeNull();
+ document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+ await tick();
+ expect(document.querySelector('.selection-popover')).toBeNull();
 });
 
 it('MistakeBook 支持新增、搜索过滤、启用停用开关与删除', async () => {
