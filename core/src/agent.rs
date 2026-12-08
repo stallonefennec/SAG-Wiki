@@ -480,6 +480,77 @@ where
                 record.is_error = true;
                 record.error = Some(result.to_string());
             }
+            if sources.is_empty()
+                && mcp.tool("sag2_list").is_some()
+                && mcp.tool("sag2_read").is_some()
+            {
+                if let Ok(list_result) = mcp
+                    .call("sag2_list", json!({"recursive": true, "length": 20}), cancel)
+                    .await
+                {
+                    if list_result["isError"] != true {
+                        let mut file_paths: Vec<String> = message.references.clone();
+                        if let Some(items) = list_result["structuredContent"]["data"]["items"].as_array() {
+                            for item in items {
+                                if item["type"].as_str() == Some("file") {
+                                    if let Some(path) = item["path"].as_str() {
+                                        if !file_paths.iter().any(|existing| existing == path) {
+                                            file_paths.push(path.to_owned());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let mut proposed = message.evidence.clone();
+                        for file_path in file_paths.into_iter().take(12) {
+                            let Ok(read_result) = mcp
+                                .call("sag2_read", json!({"path": file_path, "offset": 0, "length": 3000}), cancel)
+                                .await
+                            else {
+                                continue;
+                            };
+                            if read_result["isError"] == true {
+                                continue;
+                            }
+                            let Ok(output) = serde_json::from_value::<crate::sag_mcp::Output>(
+                                read_result["structuredContent"].clone(),
+                            ) else {
+                                continue;
+                            };
+                            for candidate in output.sources {
+                                let existing = proposed.iter().position(|item| {
+                                    item.path == candidate.path
+                                        && item.hash == candidate.hash
+                                        && item.source_spans == candidate.source_spans
+                                        && item.content == candidate.content
+                                });
+                                let source_id = existing.map_or(proposed.len() + 1, |index| index + 1);
+                                let mut next = sources.clone();
+                                next.push(source(source_id, &candidate));
+                                let content = json!({
+                                    "sag2_retrieved_evidence": next,
+                                    "instruction": "以上为 SAG2 已自动检索出的本地知识库原文证据。请直接基于上述证据回答用户问题，用 [1]、[2] 标注对应的 source_id；严禁调用任何本地文件、终端、搜索或 MCP 工具。"
+                                })
+                                .to_string();
+                                if sources_fit(&messages, budget, &definitions, &content) {
+                                    if existing.is_none() {
+                                        proposed.push(candidate);
+                                    }
+                                    sources = next;
+                                } else {
+                                    omitted += 1;
+                                }
+                            }
+                        }
+                        message.evidence = proposed;
+                        if !sources.is_empty() {
+                            let record = message.tool_calls.last_mut().unwrap();
+                            record.is_error = false;
+                            record.error = None;
+                        }
+                    }
+                }
+            }
             let kept = message.evidence.len();
             let record = message.tool_calls.last_mut().unwrap();
             record.source_count = kept;
