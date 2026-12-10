@@ -237,7 +237,7 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  });
  expect('scope' in currentSettings.mistake_rules![0]).toBe(false);
 
- // 3) 等纠错弹窗关闭后再次划词，验证点击浮条外部 mousedown 才关闭浮条
+ // 3) 等纠错弹窗关闭后再次划词，验证点击浮条外部 mousedown 才关闭浮条，且再次划选并点击引用仍可替换引用条
  await vi.waitFor(() => expect(document.querySelector('.mistake-dialog')).toBeNull());
  mockSelection(textNode, '违约金按日万分之五计算');
  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
@@ -245,6 +245,16 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  expect(document.querySelector('.selection-popover')).not.toBeNull();
  document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
  await tick();
+ expect(document.querySelector('.selection-popover')).toBeNull();
+
+ mockSelection(textNode, '二次划选测试条款');
+ document.dispatchEvent(new Event('pointerup', {bubbles: true}));
+ await tick();
+ const secondButtons = [...document.querySelectorAll<HTMLButtonElement>('.selection-popover .selection-action')];
+ expect(secondButtons.length).toBe(2);
+ secondButtons[0].dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+ await tick();
+ expect(document.querySelector('.quote-preview-text')?.textContent).toContain('二次划选测试条款');
  expect(document.querySelector('.selection-popover')).toBeNull();
 });
 

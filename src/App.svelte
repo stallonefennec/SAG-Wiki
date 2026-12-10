@@ -109,37 +109,46 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let composing=false,compositionEndedAt=-Infinity;
  let references:string[]=[],mention=false,mentionTerm='',mentionIndex=0,mentionStart=0,mentionEnd=0,askInput:HTMLTextAreaElement;
  let quotedText='',agyQuotaRefreshKey=0;
- let selectionBar:{text:string;top:number;left:number}|null=null,selectionScrollTop=0;
+ let selectionBar:{text:string;top:number;left:number}|null=null,selectionScrollTop=0,selectionFrame=0,lastSelectionPointer=0;
  let mistakeDraft:{wrong:string;correction:string;tag:string}|null=null,mistakeSaving=false,mistakeError='';
- function clearSelectionBar(){selectionBar=null}
- function onChatLogScroll(){if(selectionBar&&chatLog&&Math.abs(chatLog.scrollTop-selectionScrollTop)>12)clearSelectionBar();}
+ function clearSelectionBar(){cancelAnimationFrame(selectionFrame);selectionFrame=0;selectionBar=null}
+ function onChatLogScroll(){if(selectionBar&&chatLog&&Math.abs(chatLog.scrollTop-selectionScrollTop)>24)clearSelectionBar();}
  function selectionAllowedNode(node:Node|null):boolean{
   const el=node instanceof Element?node:node?.parentElement;
   if(!el)return false;
   if(el.closest('input,textarea,[contenteditable="true"],.selection-popover'))return false;
   return !!el.closest('.chat-log,.source-dialog .citation-document,.source-dialog .citation-body,.source-dialog');
  }
- function updateSelectionBar(event?:Event){
+ function syncSelectionBar(event?:Event){
   if(event?.target instanceof Element&&event.target.closest('.selection-popover'))return;
   if(mistakeDraft||settingsOpen||onboardingOpen){selectionBar=null;return;}
   const sel=window.getSelection();
   if(!sel||sel.isCollapsed||sel.rangeCount===0)return;
   const text=sel.toString().trim();
   if(text.length<2)return;
-  if(!selectionAllowedNode(sel.anchorNode)||!selectionAllowedNode(sel.focusNode))return;
-  const rect=sel.getRangeAt(0).getBoundingClientRect();
+  const range=sel.getRangeAt(0);
+  if(!selectionAllowedNode(sel.anchorNode)&&!selectionAllowedNode(sel.focusNode)&&!selectionAllowedNode(range.commonAncestorContainer))return;
+  const rect=range.getBoundingClientRect();
   if(!rect||(!rect.width&&!rect.height))return;
   const top=rect.top>=96?rect.top-44:Math.min(Math.max(52,rect.bottom+8),Math.max(52,window.innerHeight-48));
   const left=Math.min(Math.max(96,rect.left+rect.width/2),Math.max(96,window.innerWidth-96));
   selectionScrollTop=chatLog?.scrollTop??0;
   selectionBar={text,top,left};
  }
+ function updateSelectionBar(event?:Event){
+  syncSelectionBar(event);
+  cancelAnimationFrame(selectionFrame);
+  selectionFrame=requestAnimationFrame(()=>{
+   selectionFrame=0;
+   syncSelectionBar(event);
+  });
+ }
  function quoteSelectedText(text?:string){
   const picked=(text??selectionBar?.text??'').trim();
   if(!picked)return;
-  quotedText=picked;
-  selectionBar=null;
+  clearSelectionBar();
   window.getSelection()?.removeAllRanges();
+  quotedText=picked;
   if(source)source=null;
   if(view!=='ask')view='ask';
   void tick().then(()=>askInput?.focus({preventScroll:true}));
@@ -148,9 +157,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   const picked=(text??selectionBar?.text??'').trim();
   if(!picked)return;
   mistakeError='';
-  mistakeDraft={wrong:picked,correction:'',tag:''};
-  selectionBar=null;
+  clearSelectionBar();
   window.getSelection()?.removeAllRanges();
+  mistakeDraft={wrong:picked,correction:'',tag:''};
  }
  async function saveMistakeRules(next:MistakeRule[]){
   if(!settings)return;
@@ -998,11 +1007,16 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  async function keys(e:KeyboardEvent){if(onboardingOpen)return;if(e.key==='Escape'){if(selectionBar){clearSelectionBar();return;}if(mistakeDraft&&!mistakeSaving){e.preventDefault();mistakeDraft=null;return;}if(view==='search'&&passagesOpen){e.preventDefault();closePassages();return;}if(view==='search'&&previewFindOpen){e.preventDefault();closePreviewFind();return;}if(view==='search'&&searchFocusMode){e.preventDefault();searchFocusMode=false;return;}if(leave||renameId||settingsOpen||quickSetupOpen||historySearchOpen||folderPickerOpen||chooseSaveFolder||menu||source||scopeOpen||toolApproval)return;if(narrowLayout&&mobileSidebarOpen&&!indexDetailsOpen){e.preventDefault();await toggleMobileSidebar(false);return;}if(mention){mention=false;return;}if(view==='search'&&focus&&showSummary&&!(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[role=listbox]:not(.search-results)'))){toggleSearchSummary()}return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();await openPreviewFind();return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'){e.preventDefault();previewFindOpen=true;await tick();document.querySelector<HTMLButtonElement>(`.search-preview ${e.shiftKey?'.match-previous':'.match-next'}`)?.click();return}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&view==='editor'&&!editorViewing){e.preventDefault();await save()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();await navigate('search')}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'){e.preventDefault();await newChat()}}
  onMount(()=>{
   const openLink=(event:Event)=>{void api('open_external_link',{url:(event as CustomEvent<string>).detail}).catch(e=>notify($t(String(e))));};
-  const onPointerDown=(event:MouseEvent)=>{if(selectionBar&&!(event.target instanceof Element&&event.target.closest('.selection-popover')))clearSelectionBar();};
+  const onPointerDown=(event:Event)=>{if(selectionBar&&!(event.target instanceof Element&&event.target.closest('.selection-popover')))clearSelectionBar();};
+  const onPointerUp=(event:Event)=>{if(event.type==='pointerup')lastSelectionPointer=Date.now();else if(Date.now()-lastSelectionPointer<80)return;updateSelectionBar(event);};
+  const onScroll=(event:Event)=>{if(selectionBar&&event.target instanceof Element&&event.target.closest('.chat-log,.source-dialog'))onChatLogScroll();};
   window.addEventListener('open-external-link',openLink);
-  document.addEventListener('mouseup',updateSelectionBar);
-  document.addEventListener('mousedown',onPointerDown);
-  return()=>{window.removeEventListener('open-external-link',openLink);document.removeEventListener('mouseup',updateSelectionBar);document.removeEventListener('mousedown',onPointerDown);};
+  document.addEventListener('pointerup',onPointerUp,true);
+  document.addEventListener('mouseup',onPointerUp,true);
+  document.addEventListener('pointerdown',onPointerDown,true);
+  document.addEventListener('mousedown',onPointerDown,true);
+  document.addEventListener('scroll',onScroll,true);
+  return()=>{cancelAnimationFrame(selectionFrame);window.removeEventListener('open-external-link',openLink);document.removeEventListener('pointerup',onPointerUp,true);document.removeEventListener('mouseup',onPointerUp,true);document.removeEventListener('pointerdown',onPointerDown,true);document.removeEventListener('scroll',onScroll,true);};
  });
  onMount(()=>{const cleanup:(()=>void)[]=[];let active=true;const addCleanup=(stop:()=>void)=>{if(active)cleanup.push(stop);else stop();};addCleanup(pollIndexStatus());void(async()=>{try{addCleanup(await listen('quit-requested',requestQuit));if(!web&&'__TAURI_INTERNALS__' in window)try{const{getCurrentWebview}=await import('@tauri-apps/api/webview');addCleanup(await getCurrentWebview().onDragDropEvent(event=>{if(event.payload.type==='drop'&&view==='ask'&&!askBusy&&!helpMode)void addChatImagePaths(event.payload.paths);}));}catch{}addCleanup(await listen<string>('app-error',e=>{if(loading)startupError=e.payload;else notify(e.payload)}));addCleanup(await listen<IndexProgress>('index-progress',e=>{refreshGeneration++;if(refreshRunning)refreshPending=true;indexProgress=e.payload;roots=roots.map(r=>r.path===e.payload.path?{...r,status:'indexing'}:r)}));addCleanup(await subscribeDataChanges(()=>{void refresh().catch(e=>notify($t(String(e))))}));addCleanup(await listen('history-changed',()=>history().catch(e=>notify($t(String(e))))));addCleanup(await listen('settings-changed',async()=>{try{settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.search_summary_enabled===false)await stopSummary()}catch(e){notify($t(String(e)))}}));addCleanup(await listen<ToolApproval>('tool-approval',e=>{if(e.payload.query_id===askJob&&e.payload.query_id!==cancellingAsk)toolApproval=e.payload}));addCleanup(await listen<Progress>('query-progress',e=>{if(e.payload.id===summaryJob){if(e.payload.delta!==null)summaryText=e.payload.replace?e.payload.delta:summaryText+e.payload.delta;return;}if(e.payload.id===searchJob){searchStage=e.payload.stage;return;}if(e.payload.id!==askJob||e.payload.id===cancellingAsk)return;askStage=e.payload.stage;if(pending&&e.payload.tool){const {call,finished}=e.payload.tool;activeToolId=finished?'':call.id;pending={...pending,tool_calls:[...(pending.tool_calls||[]).filter(t=>t.id!==call.id),call]};}if(pending&&e.payload.reasoning_delta)pending={...pending,reasoning:(pending.reasoning||'')+e.payload.reasoning_delta};if(pending&&e.payload.reasoning_block){const block=e.payload.reasoning_block;const blocks=[...(pending.reasoning_blocks||[])];const last=blocks.at(-1);if(last&&last.answer_offset===block.answer_offset&&last.tool_count===block.tool_count)blocks[blocks.length-1]={...last,content:last.content+block.content};else blocks.push(block);pending={...pending,reasoning_blocks:blocks};}if(pending&&e.payload.delta!==null)pending={...pending,answer:e.payload.replace?e.payload.delta:pending.answer+e.payload.delta,reasoning_blocks:e.payload.replace?pending.reasoning_blocks?.map(block=>({...block,answer_offset:Math.min(block.answer_offset,e.payload.delta!.length)})):pending.reasoning_blocks};}));await loadWorkspace();if(!web)await api('quick_search_main_ready');const saved=await api<Draft[]>('list_drafts');if(saved.length){notify($t("有 {value0} 份未保存草稿",{value0:saved.length}),async()=>{editorMode='edit';draft=saved[0];dirty=true;selected=draftFolder(draft);EditorComponent=(await import('./components/RichEditor.svelte')).default;view='editor';closeNotice()})}}catch(e){startupError=String(e)}finally{if(active)loading=false}})();return()=>{active=false;appDisposed=true;cancelDocumentTrace();refreshGeneration++;clearTimeout(draftTimer);clearTimeout(noticeTimer);cleanup.forEach(fn=>fn())}});
 </script>
@@ -1201,9 +1215,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 </style>
 
 {#if selectionBar}
- <div class="selection-popover" role="toolbar" tabindex="-1" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`} on:mousedown|preventDefault|stopPropagation={()=>{}}>
-  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)}>{@html icon('blockquote')}<span>{$t('引用')}</span></button>
-  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)}>{@html icon('alert')}<span>{$t('纠错')}</span></button>
+ <div class="selection-popover" role="toolbar" tabindex="-1" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`} on:pointerdown|preventDefault|stopPropagation={()=>{}} on:mousedown|preventDefault|stopPropagation={()=>{}}>
+  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:mousedown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)}>{@html icon('blockquote')}<span>{$t('引用')}</span></button>
+  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:mousedown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)}>{@html icon('alert')}<span>{$t('纠错')}</span></button>
  </div>
 {/if}
 {#if mistakeDraft}
