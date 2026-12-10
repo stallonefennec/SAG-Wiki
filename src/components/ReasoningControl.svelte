@@ -16,8 +16,9 @@
  const keyboard=new IsUsingKeyboard();
  const levels=$derived(reasoningLevels(model,endpoint));
  const index=$derived(Math.max(0,levels.findIndex(level=>level.value===value)));
- const unsupported=$derived(value!==null&&!levels.some(level=>level.value===value));
- const label=$derived(unsupported?$t("未适配"):levels[index].value==='none'?$t('reasoning.off'):$t(levels[index].label));
+ const fixed=$derived(levels[0]?.label.startsWith('固定 ·')===true);
+ const unsupported=$derived(!fixed&&value!==null&&!levels.some(level=>level.value===value));
+ const label=$derived(fixed?levels[0].label:unsupported?$t("未适配"):levels[index].value==='none'?$t('reasoning.off'):$t(levels[index].label));
  const bubbles=Array.from({length:14},()=>({
   y:12+Math.random()*72,size:1.3+Math.random()*1.8,
   duration:3.5+Math.random()*5,delay:-Math.random()*9,
@@ -77,6 +78,7 @@
        {#each levels as level,i}<Slider.Tick index={i} class="reasoning-slider-tick" aria-hidden="true"/>{/each}
        <Slider.Thumb bind:ref={thumb} index={0} class="reasoning-slider-thumb" aria-label={$t("模型思考强度")} aria-valuetext={label}/>
       </Slider.Root>
+     {:else if fixed}<p class="reasoning-help">当前 agy 模型名已固定思考档位；选择其他档位需切换对应后缀的模型。</p>
      {:else if !unsupported}<p class="reasoning-help">{$t("此服务与模型暂未适配强度设置，沿用默认值。")}</p>{/if}
      {#if unsupported}<p class="reasoning-help">{$t("当前服务与模型不支持已保存的档位，请重新选择或恢复默认。")}</p>{/if}
     </div>{/if}</div>{/if}

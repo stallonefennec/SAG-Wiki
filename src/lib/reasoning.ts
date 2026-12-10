@@ -1,6 +1,11 @@
 import catalog from './model-capabilities.json';
+import {isAgyCliAddress} from './providers';
 export type ReasoningEffort = 'none'|'low'|'medium'|'high'|'max';
 export const reasoningLabels:Record<ReasoningEffort,string>={none:'关闭',low:'低',medium:'中',high:'高',max:'极高'};
+const fixedEffort=(model:string):ReasoningEffort|undefined=>{
+ const match=model.toLowerCase().match(/-(low|medium|high|max)$/);
+ return match?.[1] as ReasoningEffort|undefined;
+};
 
 export function modelCapability(model:string,endpoint:string){
  let host:string;
@@ -10,6 +15,10 @@ export function modelCapability(model:string,endpoint:string){
 
 export function reasoningLevels(model:string,endpoint:string):{value:ReasoningEffort|null;label:string}[]{
  const defaults={value:null,label:'默认'};
+ if(isAgyCliAddress(endpoint)){
+  const fixed=fixedEffort(model);
+  return fixed?[{value:null,label:`固定 · ${reasoningLabels[fixed]}`}]:[defaults];
+ }
  let responses=false;
  try{responses=new URL(endpoint).pathname.replace(/\/+$/,'').endsWith('/responses')}catch{return [defaults]}
  const levels:ReasoningEffort[]=responses?(/^gpt-(6-astra|6\.1-sol)(?:-|$)/i.test(model)?['low','medium','high','max']:['none','low','medium','high','max']):modelCapability(model,endpoint)?.levels.map(level=>level.value as ReasoningEffort)??[];
