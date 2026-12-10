@@ -155,6 +155,26 @@ it('获取问答模型列表后可筛选并追加，保留已有模型直到保�
  await tick();await save();
  expect(onSave.mock.calls[0][0].answer.models).toEqual(['first','second','demo-fast']);
 });
+it('agy 动态模型列表可加入 Claude，并在设置保存时保留',async()=>{
+ const agy={...value.answer,url:'wsl agy',model:'auto',models:['auto'],has_key:false};
+ const onSave=await setup({...value,answer:agy});
+ const claude='claude-opus-5-5-high';
+ api.mockResolvedValue(['auto','gemini-4-neon-high',claude]);
+ card('answer').querySelector<HTMLButtonElement>('button.settings-key-link')!.click();
+ const dialog=()=>document.querySelector<HTMLElement>('[role=dialog][aria-label="模型列表"]')!;
+ await vi.waitFor(()=>expect(dialog().querySelectorAll('input[type=checkbox]')).toHaveLength(3));
+ await input(dialog().querySelector<HTMLInputElement>('input[type=search]')!, 'CLAUDE');
+ const option=dialog().querySelector<HTMLInputElement>('input[type=checkbox]')!;
+ expect(option.closest('label')?.textContent).toContain(claude);
+ option.click();
+ await tick();
+ expect(card('answer').querySelector('textarea')?.value).toBe(`auto\n${claude}`);
+ [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()==='完成')!.click();
+ await tick();
+ await save();
+ expect(api).toHaveBeenCalledWith('list_answer_models',expect.objectContaining({config:expect.objectContaining({url:'wsl agy',model:'auto'})}));
+ expect(onSave.mock.calls[0][0].answer).toMatchObject({url:'wsl agy',model:'auto',models:['auto',claude]});
+});
 it('LLM 六个供应商自动填入地址，自定义地址与模型列表可以保存',async()=>{
  const onSave=await setup();
  for(const provider of providers.answer.filter(provider=>provider.value!=='custom')){await choose('answer',provider.value);expect(address('answer').value).toBe(provider.value==='302'?value.answer.url:provider.url);}

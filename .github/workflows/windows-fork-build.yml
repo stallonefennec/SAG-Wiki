@@ -109,7 +109,7 @@ jobs:
       - name: Verify frontend types and agy CLI tests
         run: |
           npm run check
-          npx vitest run tests/agy-cli-provider.test.ts tests/provider-settings.test.ts tests/web-file-removal.test.ts tests/app-updates.test.ts tests/app-update-notes.test.ts
+          npx vitest run tests/agy-cli-provider.test.ts tests/provider-settings.test.ts tests/reasoning-controls.test.ts tests/quick-setup.test.ts tests/web-file-removal.test.ts tests/app-updates.test.ts tests/app-update-notes.test.ts
 
       - name: Remove historical Windows installers
         run: if [ -d src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis ]; then find src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -maxdepth 1 -type f -name '*.exe' -delete; fi

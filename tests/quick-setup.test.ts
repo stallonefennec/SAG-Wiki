@@ -174,3 +174,31 @@ it('opens the dialog from the model slot and shows the configured model after sa
  expect(document.querySelector('.quick-setup-action')).toBeNull();
  expect(document.querySelector('.composer-model-controls .reasoning-trigger-model')?.textContent).toBe('qwen3.8-flash');
 });
+
+it('passes a selected Claude model through the composer to an agy query',async()=>{
+ const claude='claude-opus-5-5-high';
+ const agySettings={...settings,answer:{url:'wsl agy',model:'gemini-4-neon-high',models:['auto','gemini-4-neon-high',claude],has_key:false}};
+ localStorage.setItem('sag.onboarding.seen','1');
+ invoke.mockImplementation(async command=>{
+  if(command==='get_settings')return agySettings;
+  if(command==='list_conversations')return [];
+  if(command==='list_roots'||command==='list_files'||command==='list_drafts')return [];
+  if(command==='get_index_status')return {paused:false,tasks:[]};
+  if(command==='check_app_update')return {current_version:'0.4.17',latest_version:'0.4.17',available:false,notes:'',download_url:null};
+  if(command==='run_query')return {conversation:{id:'claude-query',title:'Claude',messages:[],updated:Date.now(),deleted:false},terms:[],results:[],trace:[]};
+  return [];
+ });
+ app=mount(App,{target:document.body});
+ await vi.waitFor(()=>expect(document.querySelector('.composer-model-controls [aria-label="模型与思考强度"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.composer-model-controls [aria-label="模型与思考强度"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.reasoning-model-button')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.reasoning-model-button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector(`[role=option][data-value="${claude}"]`)).not.toBeNull());
+ document.querySelector<HTMLElement>(`[role=option][data-value="${claude}"]`)!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.reasoning-trigger-model')?.textContent).toContain(claude));
+ const composer=document.querySelector<HTMLFormElement>('form.composer')!;
+ const prompt=composer.querySelector<HTMLTextAreaElement>('textarea')!;
+ prompt.value='use claude';prompt.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ composer.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('run_query',expect.objectContaining({query:expect.objectContaining({model:claude})})));
+});

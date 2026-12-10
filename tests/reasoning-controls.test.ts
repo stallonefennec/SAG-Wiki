@@ -100,3 +100,16 @@ it('模型和强度共用入口，展开后可以切换模型',async()=>{
  document.querySelector('.reasoning-model-command')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(document.querySelector('[aria-label="模型列表"]')).toBeNull());
 });
+
+it('模型列表显示并可选择 agy 返回的 Claude 模型',async()=>{
+ const onModelChange=vi.fn();
+ const claude='claude-opus-5-5-high';
+ app=mount(ReasoningControl,{target:document.body,props:{model:'gemini-4-neon-high',models:['auto','gemini-4-neon-high',claude],endpoint:'wsl agy',value:null,onChange:()=>{},onModelChange}});
+ await tick();
+ document.querySelector<HTMLButtonElement>('[aria-label="模型与思考强度"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('[aria-label="选择问答模型"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('[aria-label="选择问答模型"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector(`[role=option][data-value="${claude}"]`)).not.toBeNull());
+ document.querySelector<HTMLElement>(`[role=option][data-value="${claude}"]`)!.click();
+ await vi.waitFor(()=>expect(onModelChange).toHaveBeenCalledWith(claude));
+});

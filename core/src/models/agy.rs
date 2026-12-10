@@ -334,7 +334,12 @@ pub(crate) fn parse_models_output(stdout: &str) -> Vec<String> {
         } else if !line.contains(char::is_whitespace) {
             line
         } else {
-            continue;
+            let id = line.split_whitespace().next().unwrap_or_default();
+            if id.bytes().any(|byte| matches!(byte, b'-' | b'_' | b'.' | b'/')) {
+                id
+            } else {
+                continue;
+            }
         };
         if candidate.is_empty()
             || !candidate
@@ -606,10 +611,11 @@ gemini-4-neon-high\tGemini 4 Neon (High)
 gemini-4-neon-medium\tGemini 4 Neon (Medium)
 gemini-4-neon-high\tGemini 4 Neon (High)
 claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-high    Claude Sonnet 5.5 (High)
 ";
         assert_eq!(
             parse_models_output(sample),
-            vec!["auto", "gemini-4-neon-high", "gemini-4-neon-medium", "claude-opus-5-5-high"]
+            vec!["auto", "gemini-4-neon-high", "gemini-4-neon-medium", "claude-opus-5-5-high", "claude-sonnet-5-5-high"]
         );
     }
 
