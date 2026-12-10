@@ -138,10 +138,12 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function updateSelectionBar(event?:Event){
   syncSelectionBar(event);
   cancelAnimationFrame(selectionFrame);
-  selectionFrame=requestAnimationFrame(()=>{
+  const frame=requestAnimationFrame(()=>{
+   if(selectionFrame!==frame)return;
    selectionFrame=0;
    syncSelectionBar(event);
   });
+  selectionFrame=frame;
  }
  function quoteSelectedText(text?:string){
   const picked=(text??selectionBar?.text??'').trim();
@@ -1215,9 +1217,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 </style>
 
 {#if selectionBar}
- <div class="selection-popover" role="toolbar" tabindex="-1" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`} on:pointerdown|preventDefault|stopPropagation={()=>{}} on:mousedown|preventDefault|stopPropagation={()=>{}}>
-  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:mousedown|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)}>{@html icon('blockquote')}<span>{$t('引用')}</span></button>
-  <button type="button" class="selection-action" on:pointerdown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:mousedown|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)} on:click|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)}>{@html icon('alert')}<span>{$t('纠错')}</span></button>
+ <div class="selection-popover" role="toolbar" tabindex="-1" aria-label={$t('划词操作')} style={`top:${selectionBar.top}px;left:${selectionBar.left}px`} on:pointerdown|preventDefault|stopPropagation={()=>{}}>
+  <button type="button" class="selection-action" on:click|preventDefault|stopPropagation={()=>quoteSelectedText(selectionBar?.text)}>{@html icon('blockquote')}<span>{$t('引用')}</span></button>
+  <button type="button" class="selection-action" on:click|preventDefault|stopPropagation={()=>correctSelectedText(selectionBar?.text)}>{@html icon('alert')}<span>{$t('纠错')}</span></button>
  </div>
 {/if}
 {#if mistakeDraft}

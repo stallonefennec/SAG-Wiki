@@ -110,6 +110,14 @@ function mockSelection(node: Node, text: string) {
  return selection;
 }
 
+function dispatchNativeClick(button: HTMLButtonElement) {
+ button.dispatchEvent(new Event('pointerdown', {bubbles: true, cancelable: true}));
+ button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+ button.dispatchEvent(new Event('pointerup', {bubbles: true, cancelable: true}));
+ button.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, cancelable: true}));
+ button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+}
+
 beforeEach(() => {
  setLanguage('zh-CN');
  localStorage.clear();
@@ -178,7 +186,12 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
 
  const answerEl = document.querySelector<HTMLElement>('.chat-log .answer-text')!;
  const textNode = answerEl.firstChild ?? answerEl;
- mockSelection(textNode, '违约金按日万分之五计算');
+ const selectionFrames: FrameRequestCallback[] = [];
+ vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+  selectionFrames.push(callback);
+  return selectionFrames.length;
+ });
+ const selection = mockSelection(textNode, '违约金按日万分之五计算');
  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
  await tick();
 
@@ -186,8 +199,11 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  expect(popoverButtons.map(btn => btn.textContent?.trim())).toEqual(['引用', '纠错']);
 
  // 1) 点击「引用」后出现引用预览条，发送时自动拼入 > 前缀
- popoverButtons[0].click();
+ dispatchNativeClick(popoverButtons[0]);
+ expect(selection.removeAllRanges).toHaveBeenCalledTimes(1);
+ selectionFrames.forEach(callback => callback(0));
  await tick();
+ expect(document.querySelector('.selection-popover')).toBeNull();
  expect(document.querySelector('.quote-preview-text')?.textContent).toContain('违约金按日万分之五计算');
 
  const textarea = document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
@@ -202,7 +218,7 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
 
  // 2) 再次划词后即使触发 selectionchange 且选区折叠，浮条仍保持显示并用已缓存文本完成纠错
  const sel = mockSelection(textNode, '违约金按日万分之五计算');
- document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+ document.dispatchEvent(new Event('pointerup', {bubbles: true}));
  await tick();
  sel.isCollapsed = true;
  sel.toString = () => '';
@@ -210,15 +226,16 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  await tick();
  const popoverEl = document.querySelector<HTMLElement>('.selection-popover')!;
  expect(popoverEl).not.toBeNull();
- const containerDown = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+ const containerDown = new Event('pointerdown', {bubbles: true, cancelable: true});
  popoverEl.dispatchEvent(containerDown);
  expect(containerDown.defaultPrevented).toBe(true);
  expect(document.querySelector('.selection-popover')).not.toBeNull();
  const correctBtn = [...document.querySelectorAll<HTMLButtonElement>('.selection-popover .selection-action')][1];
- const btnDown = new Event('pointerdown', {bubbles: true, cancelable: true});
- correctBtn.dispatchEvent(btnDown);
- expect(btnDown.defaultPrevented).toBe(true);
+ dispatchNativeClick(correctBtn);
+ expect(sel.removeAllRanges).toHaveBeenCalledTimes(1);
+ selectionFrames.forEach(callback => callback(0));
  await tick();
+ expect(document.querySelector('.selection-popover')).toBeNull();
 
  const modal = document.querySelector<HTMLElement>('.mistake-dialog');
  expect(modal).not.toBeNull();
@@ -240,7 +257,7 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  // 3) 等纠错弹窗关闭后再次划词，验证点击浮条外部 mousedown 才关闭浮条，且再次划选并点击引用仍可替换引用条
  await vi.waitFor(() => expect(document.querySelector('.mistake-dialog')).toBeNull());
  mockSelection(textNode, '违约金按日万分之五计算');
- document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+ document.dispatchEvent(new Event('pointerup', {bubbles: true}));
  await tick();
  expect(document.querySelector('.selection-popover')).not.toBeNull();
  document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
@@ -252,7 +269,7 @@ it('划词弹出引用和纠错 2 个按钮，点击引用后发送问题带 > �
  await tick();
  const secondButtons = [...document.querySelectorAll<HTMLButtonElement>('.selection-popover .selection-action')];
  expect(secondButtons.length).toBe(2);
- secondButtons[0].dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+ dispatchNativeClick(secondButtons[0]);
  await tick();
  expect(document.querySelector('.quote-preview-text')?.textContent).toContain('二次划选测试条款');
  expect(document.querySelector('.selection-popover')).toBeNull();
