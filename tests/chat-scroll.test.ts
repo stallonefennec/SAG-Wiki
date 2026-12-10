@@ -39,6 +39,16 @@ it('打开历史对话和切换到相同高度的另一段对话，均定位到�
  await openChat();await vi.waitFor(()=>expect(log().scrollTop).toBe(bottom()));
  log().scrollTop=0;log().dispatchEvent(new Event('scroll'));await openChat('较新对话');await vi.waitFor(()=>expect(log().scrollTop).toBe(bottom()));
 });
+it('聊天滚动区在历史内容两端之外启用 28px 渐隐并在边界关闭渐隐',async()=>{
+ await openChat();
+ const el=log();
+ expect(el.style.getPropertyValue('--cds-scroll-fade-size')).toBe('28px');
+ el.scrollTop=80;el.dispatchEvent(new Event('scroll'));
+ expect(el.style.getPropertyValue('--cds-scroll-fade-top')).toBe('28px');
+ expect(el.style.getPropertyValue('--cds-scroll-fade-bottom')).toBe('28px');
+ el.scrollTop=0;el.dispatchEvent(new Event('scroll'));
+ expect(el.style.getPropertyValue('--cds-scroll-fade-top')).toBe('0px');
+});
 it('发送新问题、流式文本增长和最终回答替换均跟随到底部',async()=>{
  await openChat();
  const input=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
