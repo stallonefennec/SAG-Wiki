@@ -14,11 +14,11 @@
  let resetting=$state(false);
  let resetTimer:ReturnType<typeof setTimeout>|undefined;
  const keyboard=new IsUsingKeyboard();
- const levels=$derived(reasoningLevels(model,endpoint));
- const index=$derived(Math.max(0,levels.findIndex(level=>level.value===value)));
- const fixed=$derived(levels[0]?.label.startsWith('固定 ·')===true);
- const unsupported=$derived(!fixed&&value!==null&&!levels.some(level=>level.value===value));
- const label=$derived(fixed?levels[0].label:unsupported?$t("未适配"):levels[index].value==='none'?$t('reasoning.off'):$t(levels[index].label));
+ const levels=$derived(reasoningLevels(model,endpoint,models));
+ const index=$derived(Math.max(0,levels.findIndex(level=>level.model?level.model.toLowerCase()===model.toLowerCase():level.value===value)));
+ const modelMapped=$derived(levels.some(level=>!!level.model));
+ const unsupported=$derived(!modelMapped&&value!==null&&!levels.some(level=>level.value===value));
+ const label=$derived(unsupported?$t("未适配"):levels[index].value==='none'?$t('reasoning.off'):$t(levels[index].label));
  const bubbles=Array.from({length:14},()=>({
   y:12+Math.random()*72,size:1.3+Math.random()*1.8,
   duration:3.5+Math.random()*5,delay:-Math.random()*9,
@@ -69,7 +69,7 @@
      <p class="reasoning-current">{label}</p>
      {#if models.length}<div class="reasoning-model-row"><Button.Root class="reasoning-model-button" type="button" aria-label={$t("选择问答模型")} onclick={showModels} onkeydown={(event:KeyboardEvent)=>{if(event.key==='ArrowDown'){event.preventDefault();showModels()}}}>{model}{@html icon('chevron')}</Button.Root></div>{:else}<p class="reasoning-model">{model}</p>{/if}
      {#if levels.length>1}
-      <Slider.Root type="single" class={`reasoning-slider ${index===0?'reasoning-slider-empty':''} ${resetting?'reasoning-slider-resetting':''}`} min={0} max={levels.length-1} step={1} value={index} onValueChange={i=>{resetting=false;clearTimeout(resetTimer);onChange(levels[i].value)}} onValueCommit={()=>onCommit()}>
+      <Slider.Root type="single" class={`reasoning-slider ${index===0?'reasoning-slider-empty':''} ${resetting?'reasoning-slider-resetting':''}`} min={0} max={levels.length-1} step={1} value={index} disabled={disabled||levels.length<2} onValueChange={i=>{resetting=false;clearTimeout(resetTimer);if(levels[i].model)onModelChange(levels[i].model);else onChange(levels[i].value)}} onValueCommit={()=>{if(!modelMapped)onCommit()}}>
        <Slider.Range class="reasoning-slider-range">
         <span class="reasoning-bubbles" aria-hidden="true">
          {#each bubbles as bubble}<span class="reasoning-bubble" style={`--bubble-y:${bubble.y}%;--bubble-size:${bubble.size}px;--bubble-duration:${bubble.duration}s;--bubble-delay:${bubble.delay}s;--bubble-opacity:${bubble.opacity};--bubble-rest:${bubble.rest}%`}></span>{/each}
@@ -78,7 +78,7 @@
        {#each levels as level,i}<Slider.Tick index={i} class="reasoning-slider-tick" aria-hidden="true"/>{/each}
        <Slider.Thumb bind:ref={thumb} index={0} class="reasoning-slider-thumb" aria-label={$t("模型思考强度")} aria-valuetext={label}/>
       </Slider.Root>
-     {:else if fixed}<p class="reasoning-help">当前 agy 模型名已固定思考档位；选择其他档位需切换对应后缀的模型。</p>
+     {:else if modelMapped}<p class="reasoning-help">当前模型族只发现一个可用档位。</p>
      {:else if !unsupported}<p class="reasoning-help">{$t("此服务与模型暂未适配强度设置，沿用默认值。")}</p>{/if}
      {#if unsupported}<p class="reasoning-help">{$t("当前服务与模型不支持已保存的档位，请重新选择或恢复默认。")}</p>{/if}
     </div>{/if}</div>{/if}

@@ -47,13 +47,15 @@
 .reasoning-popover,.context-popover,.reasoning-model-picker,.document-folder-path{z-index:80;width:250px;max-width:calc(100vw - 24px);padding:14px;border:1px solid var(--color-window-border);border-radius:12px;background:var(--color-paper);color:var(--color-ink);box-shadow:0 8px 32px var(--color-control-shadow);outline:none;font:400 var(--text-ui)/1.5 var(--font-body);transform-origin:var(--bits-popover-content-transform-origin)}
 .document-folder-path{width:420px;color:var(--color-secondary);overflow-wrap:anywhere;user-select:text}
 .context-popover>strong{font-weight:600}
-.reasoning-popover{--reasoning-accent:#3a83f7;position:relative;width:256px;padding:10px 11px 11px;border-radius:24px;box-shadow:0 3px 7px var(--color-control-shadow),0 12px 28px var(--color-shadow)}
+.reasoning-popover{--reasoning-accent:var(--brand,#c6613f);position:relative;width:256px;padding:10px 11px 11px;border-radius:24px;box-shadow:0 3px 7px var(--color-control-shadow),0 12px 28px var(--color-shadow)}
 .reasoning-reset{position:absolute;right:11px;top:8px;display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:5px;border:0;border-radius:50%;background:transparent;color:var(--color-muted);cursor:pointer}
 .reasoning-reset>.icon{width:14px;height:14px;stroke-width:1.5}
 .reasoning-current{margin:0 24px;text-align:center;color:var(--reasoning-accent);font-size:14px;font-weight:600;line-height:18px}
 .reasoning-model{margin:0 24px;text-align:center;color:var(--color-muted);font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.reasoning-model-row{display:flex;align-items:center;justify-content:center;height:16px;margin:0 20px}
+.reasoning-model-row{display:flex;align-items:center;justify-content:center;min-height:20px;margin:8px 20px 0}
 .reasoning-model-button{display:inline-flex;align-items:center;max-width:100%;height:20px;min-height:0;padding:0 3px;gap:3px;border:0;border-radius:4px;background:transparent;color:var(--color-muted);font-size:12px;line-height:16px}
+.reasoning-model-button:focus{outline:none}
+.reasoning-model-button:focus-visible{outline:2px solid color-mix(in srgb,var(--reasoning-accent) 38%,transparent);outline-offset:3px;border-radius:7px}
 .reasoning-model-button>.icon{width:10px;height:10px}
 .reasoning-model-picker{width:256px;padding:8px;border-radius:16px;font-size:13px}
 .reasoning-model-heading{margin:0;padding:2px 5px 7px;color:var(--color-muted);font-size:12px;line-height:18px}

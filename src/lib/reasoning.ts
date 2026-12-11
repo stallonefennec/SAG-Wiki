@@ -2,9 +2,12 @@ import catalog from './model-capabilities.json';
 import {isAgyCliAddress} from './providers';
 export type ReasoningEffort = 'none'|'low'|'medium'|'high'|'max';
 export const reasoningLabels:Record<ReasoningEffort,string>={none:'关闭',low:'低',medium:'中',high:'高',max:'极高'};
-const fixedEffort=(model:string):ReasoningEffort|undefined=>{
- const match=model.toLowerCase().match(/-(low|medium|high|max)$/);
- return match?.[1] as ReasoningEffort|undefined;
+export type ReasoningLevel={value:ReasoningEffort|null;label:string;model?:string};
+const suffixEffort=(model:string):{family:string;value:ReasoningEffort}|undefined=>{
+ const match=model.match(/-(minimal|low|medium|high|max)$/i);
+ if(!match)return;
+ const value=match[1].toLowerCase()==='minimal'?'low':match[1].toLowerCase() as ReasoningEffort;
+ return {family:model.slice(0,-match[0].length).toLowerCase(),value};
 };
 
 export function modelCapability(model:string,endpoint:string){
@@ -13,11 +16,16 @@ export function modelCapability(model:string,endpoint:string){
  return catalog.models.find(item=>item.ids.includes(model.toLowerCase())&&item.hosts.includes(host));
 }
 
-export function reasoningLevels(model:string,endpoint:string):{value:ReasoningEffort|null;label:string}[]{
+export function reasoningLevels(model:string,endpoint:string,models:string[]=[]):ReasoningLevel[]{
  const defaults={value:null,label:'默认'};
  if(isAgyCliAddress(endpoint)){
-  const fixed=fixedEffort(model);
-  return fixed?[{value:null,label:`固定 · ${reasoningLabels[fixed]}`}]:[defaults];
+  const current=suffixEffort(model);
+  if(!current)return [defaults];
+  const rank:ReasoningEffort[]=['low','medium','high','max'];
+  const variants=new Map<ReasoningEffort,string>();
+  for(const candidate of models){const suffix=suffixEffort(candidate);if(suffix?.family===current.family&&!variants.has(suffix.value))variants.set(suffix.value,candidate)}
+  if(!variants.has(current.value))variants.set(current.value,model);
+  return rank.filter(value=>variants.has(value)).map(value=>({value,label:reasoningLabels[value],model:variants.get(value)}));
  }
  let responses=false;
  try{responses=new URL(endpoint).pathname.replace(/\/+$/,'').endsWith('/responses')}catch{return [defaults]}

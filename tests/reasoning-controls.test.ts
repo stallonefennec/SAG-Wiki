@@ -113,3 +113,19 @@ it('模型列表显示并可选择 agy 返回的 Claude 模型',async()=>{
  document.querySelector<HTMLElement>(`[role=option][data-value="${claude}"]`)!.click();
  await vi.waitFor(()=>expect(onModelChange).toHaveBeenCalledWith(claude));
 });
+
+it('agy 同族档位滑块仅显示可用刻度并切换对应模型',async()=>{
+ const onModelChange=vi.fn();
+ const models=['gemini-4-neon-high','gemini-4-neon-low','gemini-4-hydrogen-medium'];
+ app=mount(ReasoningControl,{target:document.body,props:{model:models[0],models,endpoint:'wsl agy',value:null,onChange:vi.fn(),onModelChange}});
+ await tick();
+ document.querySelector<HTMLButtonElement>('[aria-label="模型与思考强度"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('[role="slider"]')).not.toBeNull());
+ expect(document.querySelector('.reasoning-current')!.textContent).toBe('高');
+ expect(document.querySelector('.reasoning-current')!.textContent).not.toContain('固定');
+ expect(document.querySelectorAll('.reasoning-slider-tick')).toHaveLength(2);
+ const slider=document.querySelector<HTMLElement>('[role="slider"]')!;
+ slider.focus();
+ slider.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(onModelChange).toHaveBeenCalledWith('gemini-4-neon-low'));
+});
