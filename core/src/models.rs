@@ -22,7 +22,7 @@ impl std::error::Error for DecisionRequestError {
 }
 
 fn credentials(dir: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>> {
-    let mut values=match std::fs::read(dir.join("credentials.json")) {
+    let mut values: std::collections::BTreeMap<String, String> = match std::fs::read(dir.join("credentials.json")) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("本地密钥文件格式无效")?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
         Err(e) => Err(e.into()),
