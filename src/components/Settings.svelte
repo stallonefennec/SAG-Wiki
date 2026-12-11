@@ -31,7 +31,7 @@
  import QuickSearchSettings from './QuickSearchSettings.svelte';
  import NetworkSettings from './NetworkSettings.svelte';
  import {defaultUpdateSettings,updateSettingsForLanguage} from '../lib/updates';
- import {providers,providerFor,sameProviderOrigin,isAgyCliAddress,type ModelKind} from '../lib/providers';
+ import {providers,providerFor,providerKeySlot,sameProviderOrigin,isAgyCliAddress,type ModelKind} from '../lib/providers';
  import pdfRecognitionPrompt from '../../protocol/src/pdf-recognition-prompt.txt?raw';
  import imageRecognitionPrompt from '../../protocol/src/image-recognition-prompt.txt?raw';
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
@@ -119,11 +119,12 @@
  async function openAboutLink(event:MouseEvent,target:'project'|'company'|'302-api-keys'|'zleap-console'){event.preventDefault();error='';try{await api('open_about_link',{target})}catch(e){error=String(e)}}
  let languageSaved=false;
  let providerChoice={answer:providerFor('answer',value.answer.url),jev:providerFor('jev',value.jev.url)};
+ let providerDrafts:Record<string,{key:string;url:string;model:string;models?:string}>={};
  let autoFilledKey:ModelKind|null=null;
  let nonAgyModels:string|null=null;
  $: answerCli=isAgyCliAddress(settings.answer.url);
  $: savedKeys={answer:settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
- function checkProviderKey(kind:ModelKind){if(kind==='answer'&&answerCli)return;if(kind==='jev'&&settings.jev.auth_mode==='none')return;if(settings[kind].has_key&&!savedKeys[kind]&&!(kind==='answer'?answerKey:jevKey).trim())throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
+ function checkProviderKey(kind:ModelKind){if(kind==='answer'&&answerCli)return;if(kind==='jev'&&settings.jev.auth_mode==='none')return;const key=kind==='answer'?answerKey:jevKey;if(settings[kind].has_key&&!savedKeys[kind]&&!key.trim()&&!providerDrafts[providerKeySlot(kind,settings[kind].url)]?.key)throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
  function changeJevAuth(mode:string){settings.jev.auth_mode=mode as 'bearer'|'none';jevKey='';autoFilledKey=null;status='';error='';}
  function changeKey(kind:ModelKind,key:string){
   if(kind==='answer')answerKey=key;else jevKey=key;
@@ -134,7 +135,7 @@
    autoFilledKey=key?other:null;
   }
  }
- function changeAddress(kind:ModelKind,address:string){if(!sameProviderOrigin(settings[kind].url,address)){if(kind==='answer')answerKey='';else jevKey='';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
+ function changeAddress(kind:ModelKind,address:string){const old=settings[kind],oldSlot=providerKeySlot(kind,old.url),nextSlot=providerKeySlot(kind,address);if(oldSlot!==nextSlot){providerDrafts[oldSlot]={key:kind==='answer'?answerKey:jevKey,url:old.url,model:old.model,...(kind==='answer'?{models}:{})};const draft=providerDrafts[nextSlot];if(kind==='answer'){answerKey=draft?.key??'';if(draft){models=draft.models??models;settings.answer.model=draft.model;address=draft.url;}}else jevKey=draft?.key??'';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
  function changeProvider(kind:ModelKind,id:string){const current=providerChoice[kind];providerChoice[kind]=id;if(id===current)return;if(kind==='answer'){if(id==='agy'){if(current!=='agy')nonAgyModels=models;models=providerFor('answer',value.answer.url)==='agy'?(value.answer.models.join('\n')||'auto'):'auto';}else if(current==='agy'&&nonAgyModels!==null){models=nonAgyModels;nonAgyModels=null;}}if(kind==='jev'){settings.jev.model=id==='zleap'?'Zev-1':id==='openai'?'gpt-6-luna':id==='302'||id==='official'?'jev-latest':'';if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');}if(id==='custom')return;changeAddress(kind,providerFor(kind,value[kind].url)===id?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url);}
  $:applyTheme(settings.theme);
  onDestroy(()=>{if(!languageSaved)setLanguage(value.language);applyTheme(value.theme)});

@@ -224,10 +224,10 @@ it('供应商切换不会将已保存或已输入的另一家密钥用于测试�
  await vi.waitFor(()=>expect(document.body.textContent).toContain('切换供应商后，请填写对应的 API 密钥。'));expect(api.mock.calls.filter(([command])=>!['mineru_schema','runtime_schema'].includes(command))).toHaveLength(0);
  await save();expect(onSave).not.toHaveBeenCalled();
  await input(key('answer'),'test-openai-key');await choose('answer','302');expect(key('answer').value).toBe('');
- await choose('answer','openai');await input(key('answer'),'test-new-key');api.mockResolvedValue('连接成功');
+ await choose('answer','openai');expect(key('answer').value).toBe('test-openai-key');api.mockResolvedValue('连接成功');
  card('answer').querySelector<HTMLButtonElement>('.settings-model-test')!.click();
- await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({kind:'answer',key:'test-new-key',config:expect.objectContaining({url:'https://api.openai.com/v1'})})));
- await save();expect(onSave.mock.calls[0][1]).toBe('test-new-key');
+ await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({kind:'answer',key:'test-openai-key',config:expect.objectContaining({url:'https://api.openai.com/v1'})})));
+ await save();expect(onSave.mock.calls[0][1]).toBe('test-openai-key');
 });
 it('网络代理页的修改随模型测试和设置保存生效',async()=>{
  api.mockImplementation(async command=>command==='runtime_schema'?{defaults:{},fields:[]}:'连接成功');

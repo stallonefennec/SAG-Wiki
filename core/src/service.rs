@@ -402,9 +402,20 @@ fn draft_proxy(draft: Option<ModelProxy>, saved: &ModelProxy) -> ModelProxy {
 }
 fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
     let mut s = state.store.settings().map_err(error)?;
+    if !models::agy::enabled(&s.answer)
+        && models::has_secret(&state.data_dir, "answer").map_err(error)?
+    {
+        let provider_kind=models::answer_secret_kind(&s.answer);
+        if !models::has_secret(&state.data_dir,&provider_kind).map_err(error)? {
+            let legacy=models::secret(&state.data_dir,"answer").map_err(error)?;
+            models::save_provider_secret(&state.data_dir,&s.answer,&legacy).map_err(error)?;
+        }
+        models::clear_secret(&state.data_dir,"answer").map_err(error)?;
+    }
     let mut errors = vec![];
-    for (kind, config) in [("answer", &mut s.answer), ("jev", &mut s.jev)] {
-        match models::has_secret(&state.data_dir, kind) {
+    let answer_secret_kind=models::answer_secret_kind(&s.answer);
+    for (kind, config) in [(answer_secret_kind, &mut s.answer), ("jev".to_owned(), &mut s.jev)] {
+        match models::has_secret(&state.data_dir, &kind) {
             Ok(present) => config.has_key = present,
             Err(e) => {
                 config.has_key = false;
@@ -486,11 +497,12 @@ fn save_settings(
     ] {
         if kind == "answer" && models::agy::enabled(next) { continue; }
         if kind == "jev" && next.auth_mode == ModelAuthMode::None { continue; }
+        let secret_kind=if kind=="answer"{models::answer_secret_kind(next)}else{kind.to_owned()};
         models::check_key_provider(
             previous,
             next,
             key,
-            models::has_secret(&state.data_dir, kind).map_err(error)?,
+            models::has_secret(&state.data_dir, &secret_kind).map_err(error)?,
         )
         .map_err(error)?;
     }
@@ -509,7 +521,7 @@ fn save_settings(
     }
     state.store.save_settings(&settings).map_err(error)?;
     crate::mineru::save_key(&state.data_dir, &settings.mineru, &mineru_key).map_err(error)?;
-    models::save_secret(&state.data_dir, "answer", &answer_key).map_err(error)?;
+    models::save_provider_secret(&state.data_dir, &settings.answer, &answer_key).map_err(error)?;
     if settings.jev.auth_mode == ModelAuthMode::Bearer {
         models::save_secret(&state.data_dir, "jev", &jev_key).map_err(error)?;
     }
@@ -772,7 +784,7 @@ async fn summarize_search(
         let key = if models::agy::enabled(&config) {
             String::new()
         } else {
-            models::secret(&state.data_dir, "answer")?
+            models::provider_secret(&state.data_dir, &config)?
         };
         let plan = models::prepare_search_summary(
             &config, &question, results, settings.answer_context_tokens,
@@ -996,14 +1008,14 @@ async fn execute_query(
             let trace = if !answer.model.trim().is_empty()
                 && (models::agy::enabled(answer)
                     || answer.auth_mode == sag_protocol::types::ModelAuthMode::None
-                    || models::has_secret(&state.data_dir, "answer")?)
+                    || models::has_secret(&state.data_dir, &models::answer_secret_kind(answer))?)
             {
                 let key = if models::agy::enabled(answer)
                     || answer.auth_mode == sag_protocol::types::ModelAuthMode::None
                 {
                     String::new()
                 } else {
-                    models::secret(&state.data_dir, "answer")?
+                    models::provider_secret(&state.data_dir, answer)?
                 };
                 let search = &search;
                 agent::answer(
@@ -1053,7 +1065,7 @@ async fn execute_query(
             let answer_key = if models::agy::enabled(&settings.answer) {
                 String::new()
             } else {
-                models::secret(&state.data_dir, "answer")?
+                models::provider_secret(&state.data_dir, &settings.answer)?
             };
             let profile = settings
                 .model_profiles

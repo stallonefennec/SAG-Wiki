@@ -54,3 +54,5 @@ export function sameProviderOrigin(a: string, b: string): boolean {
  if (isAgyCliAddress(a) && isAgyCliAddress(b)) return true;
  try { return new URL(a).origin===new URL(b).origin; } catch { return false; }
 }
+
+export function providerKeySlot(kind:ModelKind,address:string):string{return `${kind}:${providerFor(kind,address)}`}
