@@ -23,10 +23,10 @@ impl std::error::Error for DecisionRequestError {
 
 fn credentials(dir: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>> {
     let mut values: std::collections::BTreeMap<String, String> = match std::fs::read(dir.join("credentials.json")) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("本地密钥文件格式无效")?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-        Err(e) => Err(e.into()),
-    }?;
+        Ok(bytes) => serde_json::from_slice(&bytes).context("本地密钥文件格式无效")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.into()),
+    };
     if let Ok(dotenv)=std::fs::read_to_string(dir.join(".env")) {
         for line in dotenv.lines(){let Some((name,value))=line.split_once('=') else{continue};if let Some(kind)=kind_for_env(name.trim()){let value=value.trim().trim_matches(|c|c=='\"'||c=='\'');if !value.is_empty(){values.entry(kind.into()).or_insert_with(||value.into());}}}
     }
