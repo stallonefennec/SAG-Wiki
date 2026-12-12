@@ -220,7 +220,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let startupError='',retrying=false;
  // Treat a missing field as configured: older services omit `has_key`, and the backend still reports precise errors.
  $:answerCli=!!settings?.answer?.url&&(/^(cli:\/\/|wsl(?:\.exe)?\s+.*\bagy(?:\.exe)?\b|(?:.*[\\/])?agy(?:\.exe)?(?:\s|$))/i.test(settings.answer.url.trim()));
- $:answerReady=!settings||!settings.answer||(settings.answer.model??'').trim()!==''&&(answerCli||settings.answer.auth_mode==='none'||settings.answer.has_key!==false);
+ $:answerLocalOpenAi=!!settings?.local_openai_auth&&!!settings?.answer?.url&&/^https?:\/\/(?:api\.openai\.com|chatgpt\.com)(?:[:/]|$)/i.test(settings.answer.url.trim());
+ $:answerReady=!settings||!settings.answer||(settings.answer.model??'').trim()!==''&&(answerCli||answerLocalOpenAi||settings.answer.auth_mode==='none'||settings.answer.has_key!==false);
  $:jevReady=!settings||!settings.jev||(settings.jev.model??'').trim()!==''&&(settings.jev.auth_mode==='none'||settings.jev.has_key!==false);
  async function loadWorkspace(){startupError='';settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.credential_error)notify(settings.credential_error);searchHistory=JSON.parse(localStorage.getItem('sag.search.history')??'[]');view=web?'files':settings.start_page;await Promise.all([refresh(),history(),web?api<string>('web_library').then(path=>webLibrary=path):undefined]);if(web&&roots.length)await browse(roots[0].path,true);startupError='';}
  async function retryStartup(){if(retrying)return;retrying=true;loading=true;try{await loadWorkspace();}catch(e){startupError=String(e)}finally{retrying=false;loading=false}}
@@ -706,7 +707,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  }
  async function stopSummary(){const id=summaryJob;summaryJob='';summaryBusy=false;if(id)await api('cancel_query',{id});}
  async function summarizeSearch(question:string,candidates:Candidate[]){
-  if(!settings||settings.search_summary_enabled===false||!candidates.length||(!answerCli&&settings.answer.auth_mode!=='none'&&settings.answer.has_key===false)||!(settings.search_summary_model||settings.answer.model).trim())return;
+  if(!settings||settings.search_summary_enabled===false||!candidates.length||(!answerCli&&!answerLocalOpenAi&&settings.answer.auth_mode!=='none'&&settings.answer.has_key===false)||!(settings.search_summary_model||settings.answer.model).trim())return;
   summarySelected=true;lastSearchFocus=candidates[0];
   const id=requestId();summaryJob=id;summaryBusy=true;summaryError='';summaryText='';summaryContext=null;summaryEvidence=documentResults(candidates).slice(0,settings?.search_summary_sources??10).map(group=>group.first);
   try{const output=await api<SearchSummaryResult>('summarize_search',{id,question,results:summaryEvidence});if(summaryJob===id){summaryText=output.text;summaryEvidence=output.evidence;summaryContext=output.context}}

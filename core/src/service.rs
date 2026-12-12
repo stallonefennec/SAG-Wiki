@@ -434,6 +434,7 @@ fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
             vec![]
         }
     };
+    s.local_openai_auth = models::codex_auth::available();
     match crate::mineru::has_key(&state.data_dir, &s.mineru) {
         Ok(present) => s.mineru.has_key = present,
         Err(e) => { s.mineru.has_key = false; errors.push(format!("mineru: {e}")); }
@@ -510,7 +511,8 @@ fn save_settings(
         if kind == "jev" && next.auth_mode == ModelAuthMode::None { continue; }
         if kind == "answer" {
             let next_secret_kind = models::answer_secret_kind(next);
-            let next_has_saved = models::has_secret(&state.data_dir, &next_secret_kind).map_err(error)?;
+            let next_has_saved = models::has_secret(&state.data_dir, &next_secret_kind).map_err(error)?
+                || (models::codex_auth::is_openai_endpoint(next) && models::codex_auth::available());
             if !next_has_saved {
                 let prev_has_saved = !models::agy::enabled(previous)
                     && models::has_secret(&state.data_dir, &models::answer_secret_kind(previous)).map_err(error)?;
@@ -699,6 +701,14 @@ fn model_request_key(
             let secret_kind = models::answer_secret_kind(config);
             if models::has_secret(&state.data_dir, &secret_kind).map_err(error)? {
                 return models::secret(&state.data_dir, &secret_kind).map_err(error);
+            }
+            if models::codex_auth::is_openai_endpoint(config) {
+                if let Some(auth) = models::codex_auth::load() {
+                    return Ok(match auth {
+                        models::codex_auth::LocalOpenAiAuth::ApiKey(k) => k,
+                        models::codex_auth::LocalOpenAiAuth::ChatGptOAuth { .. } => String::new(),
+                    });
+                }
             }
             let prev_has_saved = !models::agy::enabled(&saved.answer)
                 && (models::has_secret(&state.data_dir, &models::answer_secret_kind(&saved.answer)).map_err(error)?
@@ -1045,7 +1055,8 @@ async fn execute_query(
             let trace = if !answer.model.trim().is_empty()
                 && (models::agy::enabled(answer)
                     || answer.auth_mode == sag_protocol::types::ModelAuthMode::None
-                    || models::has_secret(&state.data_dir, &models::answer_secret_kind(answer))?)
+                    || models::has_secret(&state.data_dir, &models::answer_secret_kind(answer))?
+                    || (models::codex_auth::is_openai_endpoint(answer) && models::codex_auth::available()))
             {
                 let key = if models::agy::enabled(answer)
                     || answer.auth_mode == sag_protocol::types::ModelAuthMode::None

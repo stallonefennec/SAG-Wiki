@@ -528,6 +528,8 @@ pub struct Settings {
     pub mistake_rules: Vec<MistakeRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_answer_providers: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_openai_auth: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -594,6 +596,7 @@ impl Default for Settings {
             chat_import_folder: None,
             mistake_rules: Vec::new(),
             saved_answer_providers: Vec::new(),
+            local_openai_auth: false,
         }
     }
 }

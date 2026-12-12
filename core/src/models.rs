@@ -1,4 +1,5 @@
 pub(crate) mod agy;
+pub(crate) mod codex_auth;
 mod decisions;
 mod responses;
 
@@ -207,7 +208,19 @@ pub fn save_provider_secret(dir: &std::path::Path, config: &ModelConfig, key: &s
     Ok(())
 }
 pub fn provider_secret(dir: &std::path::Path, config: &ModelConfig) -> Result<String> {
-    secret(dir, &answer_secret_kind(config))
+    let kind = answer_secret_kind(config);
+    if has_secret(dir, &kind)? {
+        return secret(dir, &kind);
+    }
+    if codex_auth::is_openai_endpoint(config) {
+        if let Some(auth) = codex_auth::load() {
+            return Ok(match auth {
+                codex_auth::LocalOpenAiAuth::ApiKey(key) => key,
+                codex_auth::LocalOpenAiAuth::ChatGptOAuth { .. } => String::new(),
+            });
+        }
+    }
+    secret(dir, &kind)
 }
 pub fn clear_provider_secret(dir: &std::path::Path, kind: &str) -> Result<()> {
     if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") && !kind.starts_with("answer:") {
@@ -292,6 +305,19 @@ pub(crate) async fn recognize_image(
     client: &Client, config: &ModelConfig, key: &str, image_url: &str, prompt: &str,
     timeout: u64, runtime: &RuntimeSettings, cancel: &CancellationToken,
 ) -> Result<String> {
+    if codex_auth::should_use_oauth(config, key) {
+        let body = payload(
+            config,
+            vec![json!({"role":"user","content":[
+                {"type":"text","text":prompt},
+                {"type":"image_url","image_url":{"url":image_url,"detail":"high"}}
+            ]})],
+            true,
+        )?;
+        let turn = codex_auth::turn(client, &body, timeout, runtime, cancel, |_| {}, false).await?;
+        anyhow::ensure!(!turn.text.trim().is_empty(), "模型未返回图片解析文本");
+        return Ok(turn.text);
+    }
     let responses = responses::enabled(config);
     let body = if responses {
         json!({"model":config.model,"store":false,"input":[{"role":"user","content":[
@@ -951,6 +977,9 @@ async fn chat_turn_inner(
     if agy::enabled(config) {
         return agy::turn(config, payload, timeout, cancel, emit).await;
     }
+    if codex_auth::should_use_oauth(config, key) {
+        return codex_auth::turn(client, payload, timeout, runtime, cancel, emit, require_complete).await;
+    }
     if responses::enabled(config) {
         return responses::turn(client, config, key, payload, timeout, runtime, cancel, emit, require_complete).await;
     }
@@ -1075,6 +1104,9 @@ pub(crate) async fn list_answer_models(
     if agy::is_cli_address(base) {
         return agy::list_models(base, timeout).await;
     }
+    if codex_auth::should_use_oauth_for_url(base, key) {
+        return Ok(codex_auth::list_models());
+    }
     let mut url = reqwest::Url::parse(base.trim()).context("问答模型接口地址无效")?;
     anyhow::ensure!(matches!(url.scheme(), "http" | "https") && url.host().is_some(), "问答模型接口地址无效");
     let path = url.path().trim_end_matches('/');
@@ -1110,6 +1142,12 @@ pub async fn test_connection(
 ) -> Result<String> {
     if kind != "jev" && agy::enabled(config) {
         return agy::test_connection(config, timeout).await;
+    }
+    if kind != "jev" && codex_auth::should_use_oauth(config, key) {
+        let payload = payload(config, vec![json!({"role":"user","content":"Reply with OK."})], true)?;
+        let turn = codex_auth::turn(client, &payload, timeout, &Default::default(), &CancellationToken::new(), |_| {}, false).await?;
+        anyhow::ensure!(turn.tool_calls.is_empty() && !turn.text.trim().is_empty(), "接口连通，但未返回回答");
+        return Ok("连接成功".into());
     }
     if kind != "jev" && responses::enabled(config) {
         let payload = payload(config, vec![json!({"role":"user","content":"Reply with OK."})], true)?;

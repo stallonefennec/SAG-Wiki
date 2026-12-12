@@ -6,7 +6,7 @@ pub(super) fn enabled(config: &ModelConfig) -> bool {
         .is_ok_and(|url| url.path().trim_end_matches('/').ends_with("/responses"))
 }
 
-fn response_content(content: &Value) -> Value {
+pub(super) fn response_content(content: &Value) -> Value {
     let Some(parts) = content.as_array() else { return content.clone() };
     Value::Array(
         parts
@@ -97,6 +97,16 @@ pub(super) async fn turn(
         cancel,
     )
     .await?;
+    parse_stream(response, key, cancel, emit, require_complete).await
+}
+
+pub(super) async fn parse_stream(
+    response: reqwest::Response,
+    key: &str,
+    cancel: &CancellationToken,
+    mut emit: impl FnMut(ChatDelta<'_>),
+    require_complete: bool,
+) -> Result<ChatTurn> {
     let mut chunks = response.bytes_stream();
     let mut pending = vec![];
     let mut data = String::new();

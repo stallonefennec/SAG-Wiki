@@ -125,8 +125,9 @@
  let nonAgyModels:string|null=null;
  $: answerCli=isAgyCliAddress(settings.answer.url);
  $: answerSlot=answerSecretSlot(settings.answer.url);
+ $: openaiLocalAuth=!answerCli&&answerSlot==='answer:openai'&&Boolean(value.local_openai_auth);
  $: savedKeys={answer:!answerCli&&(savedAnswerSlots.has(answerSlot)||(settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url))),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
- function checkProviderKey(kind:ModelKind){if(kind==='answer'&&answerCli)return;if(kind==='jev'&&settings.jev.auth_mode==='none')return;const key=kind==='answer'?answerKey:jevKey;if(settings[kind].has_key&&!savedKeys[kind]&&!key.trim()&&!providerDrafts[providerKeySlot(kind,settings[kind].url)]?.key)throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
+ function checkProviderKey(kind:ModelKind){if(kind==='answer'&&(answerCli||openaiLocalAuth))return;if(kind==='jev'&&settings.jev.auth_mode==='none')return;const key=kind==='answer'?answerKey:jevKey;if(settings[kind].has_key&&!savedKeys[kind]&&!key.trim()&&!providerDrafts[providerKeySlot(kind,settings[kind].url)]?.key)throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
  function changeJevAuth(mode:string){settings.jev.auth_mode=mode as 'bearer'|'none';jevKey='';autoFilledKey=null;status='';error='';}
  function changeKey(kind:ModelKind,key:string){
   if(kind==='answer')answerKey=key;else jevKey=key;
@@ -220,7 +221,10 @@
  {#if answerCli}
   <p class="settings-help">{$t('agy CLI 使用本机登录态，无需 API 密钥；Windows 下可直接填写 wsl agy 或 wsl -d Ubuntu-24.04 agy。')}</p>
  {:else}
-  <label class="field-label"><span class="key-field-label">{$t('API 密钥')}{#if providerChoice.answer==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t('获取 API Key')}</a>{/if}</span><div class="key-field"><Input type={showAnswer?'text':'password'} value={answerKey} oninput={event=>changeKey('answer',event.currentTarget.value)} placeholder={savedKeys.answer?$t('已保存在本机；留空保持原密钥'):$t('填写 API 密钥')} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showAnswer=!showAnswer}>{showAnswer?$t('隐藏'):$t('显示')}</Button.Root></div></label>
+  <label class="field-label"><span class="key-field-label">{$t('API 密钥')}{#if providerChoice.answer==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t('获取 API Key')}</a>{/if}</span><div class="key-field"><Input type={showAnswer?'text':'password'} value={answerKey} oninput={event=>changeKey('answer',event.currentTarget.value)} placeholder={savedKeys.answer?$t('已保存在本机；留空保持原密钥'):openaiLocalAuth?$t('已检测到本机 Codex 登录态；留空自动使用，或填写 API 密钥覆盖'):$t('填写 API 密钥')} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showAnswer=!showAnswer}>{showAnswer?$t('隐藏'):$t('显示')}</Button.Root></div></label>
+  {#if openaiLocalAuth&&!savedKeys.answer&&!answerKey.trim()}
+   <p class="settings-help">{$t('已检测到本机 Codex 登录态（~/.codex/auth.json），留空即可直接调用 OpenAI 模型，也可填写 API 密钥覆盖。')}</p>
+  {/if}
  {/if}
 {/snippet}
 

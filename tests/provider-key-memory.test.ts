@@ -117,3 +117,51 @@ it('DeepSeek 已保存密钥后切到 agy CLI 保存并重开设置，再切回 
  expect(onSave.mock.calls[0][0].answer.url).toBe('https://api.deepseek.com');
  expect(onSave.mock.calls[0][1]).toBe('');
 });
+
+it('检测到本机 Codex 登录态时，切到 OpenAI 允许留空直接测试与保存且不误显移除按钮',async()=>{
+ const withCodex:Settings={
+  ...baseSettings,
+  answer:{url:'https://api.deepseek.com',model:'deepseek-chat',models:['deepseek-chat'],has_key:true},
+  saved_answer_providers:['answer:deepseek'],
+  local_openai_auth:true
+ };
+ const onSave=await setup(withCodex);
+
+ await chooseAnswer('openai');
+ expect(answerAddress().value).toBe('https://api.openai.com/v1');
+ expect(answerKeyInput().value).toBe('');
+ expect(answerKeyInput().placeholder).toContain('本机 Codex 登录态');
+ expect(answerCard().textContent).toContain('~/.codex/auth.json');
+ expect(answerCard().textContent).not.toContain('移除保存的密钥');
+
+ api.mockResolvedValue('连接成功');
+ answerCard().querySelector<HTMLButtonElement>('.settings-model-test')!.click();
+ await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({
+  kind:'answer',
+  key:'',
+  config:expect.objectContaining({url:'https://api.openai.com/v1'})
+ })));
+
+ await save();
+ expect(onSave).toHaveBeenCalledTimes(1);
+ expect(onSave.mock.calls[0][0].answer.url).toBe('https://api.openai.com/v1');
+ expect(onSave.mock.calls[0][1]).toBe('');
+});
+
+it('未检测到本机 Codex 登录态时，从已保存 DeepSeek 切到 OpenAI 仍要求填写 API 密钥',async()=>{
+ const withoutCodex:Settings={
+  ...baseSettings,
+  answer:{url:'https://api.deepseek.com',model:'deepseek-chat',models:['deepseek-chat'],has_key:true},
+  saved_answer_providers:['answer:deepseek'],
+  local_openai_auth:false
+ };
+ const onSave=await setup(withoutCodex);
+
+ await chooseAnswer('openai');
+ expect(answerAddress().value).toBe('https://api.openai.com/v1');
+ expect(answerKeyInput().placeholder).toBe('填写 API 密钥');
+
+ await save();
+ expect(onSave).not.toHaveBeenCalled();
+ expect(document.body.textContent).toContain('切换供应商后，请填写对应的 API 密钥。');
+});
