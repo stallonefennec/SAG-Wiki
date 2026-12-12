@@ -32,8 +32,96 @@ fn credentials(dir: &std::path::Path) -> Result<std::collections::BTreeMap<Strin
     }
     Ok(values)
 }
-fn kind_for_env(name:&str)->Option<&'static str>{Some(match name{"OPENAI_API_KEY"=>"answer:openai","DEEPSEEK_API_KEY"=>"answer:deepseek","ANTHROPIC_API_KEY"=>"answer:anthropic","GOOGLE_API_KEY"|"GEMINI_API_KEY"=>"answer:google","OPENROUTER_API_KEY"=>"answer:openrouter","302AI_API_KEY"=>"answer:302",_=>return None})}
-pub fn answer_secret_kind(config:&ModelConfig)->String{let host=reqwest::Url::parse(&config.url).ok().and_then(|u|u.host_str().map(str::to_owned)).unwrap_or_default().to_lowercase();let vendor=if host.contains("deepseek") {"deepseek"}else if host=="api.openai.com" {"openai"}else if host.contains("anthropic") {"anthropic"}else if host.contains("openrouter") {"openrouter"}else if host.contains("302.ai")||host.contains("302ai.cn") {"302"}else if host.contains("googleapis.com")||host.contains("generativelanguage") {"google"}else{return format!("answer:custom:{}",host.replace(|c:char|!c.is_ascii_alphanumeric(),"_"))};format!("answer:{vendor}")}
+fn kind_for_env(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "OPENAI_API_KEY" => "answer:openai",
+        "DEEPSEEK_API_KEY" => "answer:deepseek",
+        "ANTHROPIC_API_KEY" => "answer:anthropic",
+        "GOOGLE_API_KEY" | "GEMINI_API_KEY" => "answer:google",
+        "OPENROUTER_API_KEY" => "answer:openrouter",
+        "302AI_API_KEY" => "answer:302",
+        "GLM_API_KEY" => "answer:glm",
+        _ => return None,
+    })
+}
+fn env_for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "answer:openai" => Some("OPENAI_API_KEY"),
+        "answer:deepseek" => Some("DEEPSEEK_API_KEY"),
+        "answer:anthropic" => Some("ANTHROPIC_API_KEY"),
+        "answer:google" => Some("GOOGLE_API_KEY"),
+        "answer:openrouter" => Some("OPENROUTER_API_KEY"),
+        "answer:302" => Some("302AI_API_KEY"),
+        "answer:glm" => Some("GLM_API_KEY"),
+        _ => None,
+    }
+}
+fn write_dotenv_key(dir: &std::path::Path, name: &str, value: Option<&str>) -> Result<()> {
+    let path = dir.join(".env");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut kept: Vec<String> = old
+        .lines()
+        .filter(|line| line.split_once('=').map(|(k, _)| k.trim() != name).unwrap_or(true))
+        .map(str::to_owned)
+        .collect();
+    if let Some(val) = value.filter(|v| !v.is_empty()) {
+        kept.push(format!("{name}={val}"));
+    } else if !path.exists() {
+        return Ok(());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    use std::io::Write;
+    if !kept.is_empty() {
+        file.write_all(kept.join("\n").as_bytes())?;
+        file.write_all(b"\n")?;
+    }
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+pub fn answer_secret_kind(config: &ModelConfig) -> String {
+    if agy::enabled(config) {
+        return "answer:agy".into();
+    }
+    let parsed = reqwest::Url::parse(&config.url).ok();
+    let host = parsed
+        .as_ref()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default()
+        .to_lowercase();
+    let vendor = if host.contains("deepseek") {
+        "deepseek"
+    } else if host == "api.openai.com" {
+        "openai"
+    } else if host.contains("anthropic") {
+        "anthropic"
+    } else if host.contains("openrouter") {
+        "openrouter"
+    } else if host.contains("302.ai") || host.contains("302ai.cn") {
+        "302"
+    } else if host.contains("bigmodel.cn") {
+        "glm"
+    } else if host.contains("googleapis.com") || host.contains("generativelanguage") {
+        "google"
+    } else {
+        let host_port = match parsed.as_ref().and_then(|u| u.port()) {
+            Some(port) => format!("{host}_{port}"),
+            None => host,
+        };
+        return format!(
+            "answer:custom:{}",
+            host_port.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+        );
+    };
+    format!("answer:{vendor}")
+}
+pub fn saved_answer_providers(dir: &std::path::Path) -> Result<Vec<String>> {
+    let values = credentials(dir)?;
+    Ok(values
+        .into_iter()
+        .filter(|(k, v)| k.starts_with("answer:") && k != "answer:agy" && !v.trim().is_empty())
+        .map(|(k, _)| k)
+        .collect())
+}
 static CREDENTIALS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn write_credentials(
@@ -107,8 +195,30 @@ pub fn save_secret(dir: &std::path::Path, kind: &str, key: &str) -> Result<()> {
     values.insert(kind.into(), key.trim().into());
     write_credentials(dir, &values)
 }
-pub fn save_provider_secret(dir:&std::path::Path,config:&ModelConfig,key:&str)->Result<()>{let kind=answer_secret_kind(config);if key.trim().is_empty(){return Ok(())}save_secret(dir,&kind,key)?;let env=match kind.as_str(){"answer:openai"=>Some("OPENAI_API_KEY"),"answer:deepseek"=>Some("DEEPSEEK_API_KEY"),"answer:anthropic"=>Some("ANTHROPIC_API_KEY"),"answer:google"=>Some("GOOGLE_API_KEY"),"answer:openrouter"=>Some("OPENROUTER_API_KEY"),"answer:302"=>Some("302AI_API_KEY"),_=>None};if let Some(name)=env{let path=dir.join(".env");let old=std::fs::read_to_string(&path).unwrap_or_default();let mut kept:Vec<String>=old.lines().filter(|line|line.split_once('=').map(|(k,_)|k.trim()!=name).unwrap_or(true)).map(str::to_owned).collect();kept.push(format!("{name}={}",key.trim()));let mut file=tempfile::NamedTempFile::new_in(dir)?;use std::io::Write;file.write_all(kept.join("\n").as_bytes())?;file.write_all(b"\n")?;file.persist(path).map_err(|e|e.error)?;}Ok(())}
-pub fn provider_secret(dir:&std::path::Path,config:&ModelConfig)->Result<String>{secret(dir,&answer_secret_kind(config))}
+pub fn save_provider_secret(dir: &std::path::Path, config: &ModelConfig, key: &str) -> Result<()> {
+    if agy::enabled(config) || key.trim().is_empty() {
+        return Ok(());
+    }
+    let kind = answer_secret_kind(config);
+    save_secret(dir, &kind, key)?;
+    if let Some(name) = env_for_kind(&kind) {
+        write_dotenv_key(dir, name, Some(key.trim()))?;
+    }
+    Ok(())
+}
+pub fn provider_secret(dir: &std::path::Path, config: &ModelConfig) -> Result<String> {
+    secret(dir, &answer_secret_kind(config))
+}
+pub fn clear_provider_secret(dir: &std::path::Path, kind: &str) -> Result<()> {
+    if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") && !kind.starts_with("answer:") {
+        bail!("模型类型不正确")
+    }
+    clear_secret(dir, kind)?;
+    if let Some(name) = env_for_kind(kind) {
+        write_dotenv_key(dir, name, None)?;
+    }
+    Ok(())
+}
 
 /// The proxy password lives with the model keys; `None` means none is stored.
 pub(crate) fn proxy_password(dir: &std::path::Path) -> Result<Option<String>> {
@@ -140,7 +250,7 @@ pub(crate) fn save_online_secret(dir: &std::path::Path, id: &str, secret: Option
     write_credentials(dir, &values)
 }
 pub fn clear_secret(dir: &std::path::Path, kind: &str) -> Result<()> {
-    if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") {
+    if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") && !kind.starts_with("answer:") {
         bail!("模型类型不正确")
     }
     let _guard = CREDENTIALS_WRITE.lock().unwrap();
