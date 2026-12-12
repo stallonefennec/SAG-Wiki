@@ -31,7 +31,7 @@
  import QuickSearchSettings from './QuickSearchSettings.svelte';
  import NetworkSettings from './NetworkSettings.svelte';
  import {defaultUpdateSettings,updateSettingsForLanguage} from '../lib/updates';
- import {providers,providerFor,providerKeySlot,sameProviderOrigin,isAgyCliAddress,type ModelKind} from '../lib/providers';
+ import {providers,providerFor,providerKeySlot,answerSecretSlot,sameProviderOrigin,isAgyCliAddress,type ModelKind} from '../lib/providers';
  import pdfRecognitionPrompt from '../../protocol/src/pdf-recognition-prompt.txt?raw';
  import imageRecognitionPrompt from '../../protocol/src/image-recognition-prompt.txt?raw';
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
@@ -120,10 +120,12 @@
  let languageSaved=false;
  let providerChoice={answer:providerFor('answer',value.answer.url),jev:providerFor('jev',value.jev.url)};
  let providerDrafts:Record<string,{key:string;url:string;model:string;models?:string}>={};
+ let savedAnswerSlots=new Set<string>(value.saved_answer_providers??[]);
  let autoFilledKey:ModelKind|null=null;
  let nonAgyModels:string|null=null;
  $: answerCli=isAgyCliAddress(settings.answer.url);
- $: savedKeys={answer:settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
+ $: answerSlot=answerSecretSlot(settings.answer.url);
+ $: savedKeys={answer:!answerCli&&(savedAnswerSlots.has(answerSlot)||(settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url))),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
  function checkProviderKey(kind:ModelKind){if(kind==='answer'&&answerCli)return;if(kind==='jev'&&settings.jev.auth_mode==='none')return;const key=kind==='answer'?answerKey:jevKey;if(settings[kind].has_key&&!savedKeys[kind]&&!key.trim()&&!providerDrafts[providerKeySlot(kind,settings[kind].url)]?.key)throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
  function changeJevAuth(mode:string){settings.jev.auth_mode=mode as 'bearer'|'none';jevKey='';autoFilledKey=null;status='';error='';}
  function changeKey(kind:ModelKind,key:string){
@@ -135,8 +137,8 @@
    autoFilledKey=key?other:null;
   }
  }
- function changeAddress(kind:ModelKind,address:string){const old=settings[kind],oldSlot=providerKeySlot(kind,old.url),nextSlot=providerKeySlot(kind,address);if(oldSlot!==nextSlot){providerDrafts[oldSlot]={key:kind==='answer'?answerKey:jevKey,url:old.url,model:old.model,...(kind==='answer'?{models}:{})};const draft=providerDrafts[nextSlot];if(kind==='answer'){answerKey=draft?.key??'';if(draft){models=draft.models??models;settings.answer.model=draft.model;address=draft.url;}}else jevKey=draft?.key??'';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
- function changeProvider(kind:ModelKind,id:string){const current=providerChoice[kind];providerChoice[kind]=id;if(id===current)return;if(kind==='answer'){if(id==='agy'){if(current!=='agy')nonAgyModels=models;models=providerFor('answer',value.answer.url)==='agy'?(value.answer.models.join('\n')||'auto'):'auto';}else if(current==='agy'&&nonAgyModels!==null){models=nonAgyModels;nonAgyModels=null;}}if(kind==='jev'){settings.jev.model=id==='zleap'?'Zev-1':id==='openai'?'gpt-6-luna':id==='302'||id==='official'?'jev-latest':'';if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');}if(id==='custom')return;changeAddress(kind,providerFor(kind,value[kind].url)===id?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url);}
+ function changeAddress(kind:ModelKind,address:string,previousModels?:string){const old=settings[kind],oldSlot=providerKeySlot(kind,old.url),nextSlot=providerKeySlot(kind,address);if(oldSlot!==nextSlot){providerDrafts[oldSlot]={key:kind==='answer'?answerKey:jevKey,url:old.url,model:old.model,...(kind==='answer'?{models:previousModels??models}:{})};const draft=providerDrafts[nextSlot];if(kind==='answer'){answerKey=draft?.key??'';if(draft){models=draft.models??models;settings.answer.model=draft.model;address=draft.url;}}else jevKey=draft?.key??'';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
+ function changeProvider(kind:ModelKind,id:string){const current=providerChoice[kind];providerChoice[kind]=id;if(id===current)return;const previousModels=models;if(kind==='answer'){if(id==='agy'){if(current!=='agy')nonAgyModels=models;models=providerFor('answer',value.answer.url)==='agy'?(value.answer.models.join('\n')||'auto'):'auto';}else if(current==='agy'&&nonAgyModels!==null){models=nonAgyModels;nonAgyModels=null;}}if(kind==='jev'){settings.jev.model=id==='zleap'?'Zev-1':id==='openai'?'gpt-6-luna':id==='302'||id==='official'?'jev-latest':'';if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');}if(id==='custom')return;changeAddress(kind,providerFor(kind,value[kind].url)===id?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url,previousModels);}
  $:applyTheme(settings.theme);
  onDestroy(()=>{if(!languageSaved)setLanguage(value.language);applyTheme(value.theme)});
  type SettingsPage=[id:string,label:string,glyph:string];
@@ -205,7 +207,7 @@
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
   busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.();onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
- async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
+ async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind:kind==='answer'?answerSlot:kind});if(kind==='answer'){savedAnswerSlots=new Set([...savedAnswerSlots].filter(slot=>slot!==answerSlot));if(sameProviderOrigin(value.answer.url,settings.answer.url))settings.answer.has_key=false;}else settings.jev.has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
 </script>
 
@@ -347,7 +349,7 @@
         <label class="field-label"><span class="key-field-label">{$t("API 密钥")}{#if providerChoice.jev==='zleap'}<a class="settings-key-link" href="https://platform.zleap.com/console" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'zleap-console')}>{$t("获取 API Key")}</a>{:else if providerChoice.jev==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t("获取 API Key")}</a>{/if}</span><div class="key-field"><Input data-autofocus={initial==='jev'?true:undefined} type={showJev?'text':'password'} value={jevKey} oninput={event=>changeKey('jev',event.currentTarget.value)} placeholder={savedKeys.jev?$t("已保存在本机；留空保持原密钥"):$t("填写 API 密钥")} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showJev=!showJev}>{showJev?$t("隐藏"):$t("显示")}</Button.Root></div></label>
         {/if}
        {/if}
-       <div class="settings-card-actions">{#if settings[kind as ModelKind].has_key&&savedKeys[kind as ModelKind]}<Button.Root type="button" class="settings-text-button" onclick={()=>clearKey(kind as 'answer'|'jev')}>{$t("移除保存的密钥")}</Button.Root>{/if}<Button.Root type="button" class="outline settings-model-test" disabled={busy} onclick={()=>test(kind as 'answer'|'jev')}>{$t("测试连接")}</Button.Root></div>
+       <div class="settings-card-actions">{#if savedKeys[kind as ModelKind]}<Button.Root type="button" class="settings-text-button" onclick={()=>clearKey(kind as 'answer'|'jev')}>{$t("移除保存的密钥")}</Button.Root>{/if}<Button.Root type="button" class="outline settings-model-test" disabled={busy} onclick={()=>test(kind as 'answer'|'jev')}>{$t("测试连接")}</Button.Root></div>
       </section>
      {/each}
      <RuntimeSettings group="models" bind:value={settings.runtime}/>
