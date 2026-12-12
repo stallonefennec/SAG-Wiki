@@ -671,4 +671,39 @@ claude-sonnet-5-5-high    Claude Sonnet 5.5 (High)
         assert!((bucket.remaining_fraction - 0.25727).abs() < 1e-6);
         assert_eq!(bucket.reset_time, "2026-12-13T00:43:24Z");
     }
+
+    #[test]
+    fn deepseek_key_persists_across_agy_cli_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let deepseek = ModelConfig {
+            url: "https://api.deepseek.com".into(),
+            model: "deepseek-chat".into(),
+            models: vec!["deepseek-chat".into()],
+            ..Default::default()
+        };
+        let agy_wsl = ModelConfig {
+            url: "wsl agy".into(),
+            model: "auto".into(),
+            models: vec!["auto".into()],
+            ..Default::default()
+        };
+        let agy_cli = ModelConfig {
+            url: "cli://wsl agy".into(),
+            model: "auto".into(),
+            models: vec!["auto".into()],
+            ..Default::default()
+        };
+
+        assert_eq!(answer_secret_kind(&deepseek), "answer:deepseek");
+        assert_eq!(answer_secret_kind(&agy_wsl), "answer:agy");
+        assert_eq!(answer_secret_kind(&agy_cli), "answer:agy");
+
+        save_provider_secret(dir.path(), &deepseek, "sk-deepseek-roundtrip").unwrap();
+        save_provider_secret(dir.path(), &agy_wsl, "").unwrap();
+        save_provider_secret(dir.path(), &agy_cli, "").unwrap();
+
+        assert!(has_secret(dir.path(), "answer:deepseek").unwrap());
+        assert_eq!(provider_secret(dir.path(), &deepseek).unwrap(), "sk-deepseek-roundtrip");
+        assert_eq!(saved_answer_providers(dir.path()).unwrap(), vec!["answer:deepseek".to_string()]);
+    }
 }

@@ -413,8 +413,12 @@ fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
         models::clear_secret(&state.data_dir,"answer").map_err(error)?;
     }
     let mut errors = vec![];
-    let answer_secret_kind=models::answer_secret_kind(&s.answer);
+    let answer_secret_kind = models::answer_secret_kind(&s.answer);
     for (kind, config) in [(answer_secret_kind, &mut s.answer), ("jev".to_owned(), &mut s.jev)] {
+        if kind == "answer:agy" {
+            config.has_key = false;
+            continue;
+        }
         match models::has_secret(&state.data_dir, &kind) {
             Ok(present) => config.has_key = present,
             Err(e) => {
@@ -423,6 +427,13 @@ fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
             }
         }
     }
+    s.saved_answer_providers = match models::saved_answer_providers(&state.data_dir) {
+        Ok(providers) => providers,
+        Err(e) => {
+            errors.push(format!("saved_answer_providers: {e}"));
+            vec![]
+        }
+    };
     match crate::mineru::has_key(&state.data_dir, &s.mineru) {
         Ok(present) => s.mineru.has_key = present,
         Err(e) => { s.mineru.has_key = false; errors.push(format!("mineru: {e}")); }
@@ -497,14 +508,23 @@ fn save_settings(
     ] {
         if kind == "answer" && models::agy::enabled(next) { continue; }
         if kind == "jev" && next.auth_mode == ModelAuthMode::None { continue; }
-        let secret_kind=if kind=="answer"{models::answer_secret_kind(next)}else{kind.to_owned()};
-        models::check_key_provider(
-            previous,
-            next,
-            key,
-            models::has_secret(&state.data_dir, &secret_kind).map_err(error)?,
-        )
-        .map_err(error)?;
+        if kind == "answer" {
+            let next_secret_kind = models::answer_secret_kind(next);
+            let next_has_saved = models::has_secret(&state.data_dir, &next_secret_kind).map_err(error)?;
+            if !next_has_saved {
+                let prev_has_saved = !models::agy::enabled(previous)
+                    && models::has_secret(&state.data_dir, &models::answer_secret_kind(previous)).map_err(error)?;
+                models::check_key_provider(previous, next, key, prev_has_saved).map_err(error)?;
+            }
+        } else {
+            models::check_key_provider(
+                previous,
+                next,
+                key,
+                models::has_secret(&state.data_dir, kind).map_err(error)?,
+            )
+            .map_err(error)?;
+        }
     }
     if mcp_credentials
         .keys()
@@ -571,6 +591,16 @@ fn save_settings(
 fn clear_model_key(kind: String, state: &Arc<Service>) -> CommandResult<()> {
     if kind == "jev" {
         state.store.clear_jev_cache();
+        return models::clear_secret(&state.data_dir, &kind).map_err(error);
+    }
+    if kind == "answer" {
+        let saved = state.store.settings().map_err(error)?;
+        let provider_kind = models::answer_secret_kind(&saved.answer);
+        let _ = models::clear_secret(&state.data_dir, "answer");
+        return models::clear_provider_secret(&state.data_dir, &provider_kind).map_err(error);
+    }
+    if kind.starts_with("answer:") {
+        return models::clear_provider_secret(&state.data_dir, &kind).map_err(error);
     }
     models::clear_secret(&state.data_dir, &kind).map_err(error)
 }
@@ -665,19 +695,26 @@ fn model_request_key(
         Ok(String::new())
     } else if key.trim().is_empty() {
         let saved = state.store.settings().map_err(error)?;
-        let previous = if kind == "answer" {
-            &saved.answer
+        if kind == "answer" {
+            let secret_kind = models::answer_secret_kind(config);
+            if models::has_secret(&state.data_dir, &secret_kind).map_err(error)? {
+                return models::secret(&state.data_dir, &secret_kind).map_err(error);
+            }
+            let prev_has_saved = !models::agy::enabled(&saved.answer)
+                && (models::has_secret(&state.data_dir, &models::answer_secret_kind(&saved.answer)).map_err(error)?
+                    || models::has_secret(&state.data_dir, "answer").map_err(error)?);
+            models::check_key_provider(&saved.answer, config, &key, prev_has_saved).map_err(error)?;
+            models::provider_secret(&state.data_dir, config).map_err(error)
         } else {
-            &saved.jev
-        };
-        models::check_key_provider(
-            previous,
-            config,
-            &key,
-            models::has_secret(&state.data_dir, kind).map_err(error)?,
-        )
-        .map_err(error)?;
-        models::secret(&state.data_dir, kind).map_err(error)
+            models::check_key_provider(
+                &saved.jev,
+                config,
+                &key,
+                models::has_secret(&state.data_dir, kind).map_err(error)?,
+            )
+            .map_err(error)?;
+            models::secret(&state.data_dir, kind).map_err(error)
+        }
     } else {
         Ok(key)
     }
