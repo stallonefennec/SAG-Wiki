@@ -526,6 +526,8 @@ pub struct Settings {
     pub chat_import_folder: Option<String>,
     #[serde(default)]
     pub mistake_rules: Vec<MistakeRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_answer_providers: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -591,6 +593,7 @@ impl Default for Settings {
             notes: NoteSettings::default(),
             chat_import_folder: None,
             mistake_rules: Vec::new(),
+            saved_answer_providers: Vec::new(),
         }
     }
 }
