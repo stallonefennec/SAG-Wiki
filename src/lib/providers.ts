@@ -55,4 +55,20 @@ export function sameProviderOrigin(a: string, b: string): boolean {
  try { return new URL(a).origin===new URL(b).origin; } catch { return false; }
 }
 
-export function providerKeySlot(kind:ModelKind,address:string):string{return `${kind}:${providerFor(kind,address)}`}
+export function answerSecretSlot(address: string): string {
+ if (isAgyCliAddress(address)) return 'answer:agy';
+ let url: URL;
+ try { url = new URL(address); } catch { return 'answer:custom:'; }
+ const host = url.hostname.toLowerCase();
+ if (host.includes('deepseek')) return 'answer:deepseek';
+ if (host === 'api.openai.com') return 'answer:openai';
+ if (host.includes('anthropic')) return 'answer:anthropic';
+ if (host.includes('openrouter')) return 'answer:openrouter';
+ if (host.includes('302.ai') || host.includes('302ai.cn')) return 'answer:302';
+ if (host.includes('bigmodel.cn')) return 'answer:glm';
+ if (host.includes('googleapis.com') || host.includes('generativelanguage')) return 'answer:google';
+ const hostPort = url.port ? `${host}_${url.port}` : host;
+ return `answer:custom:${hostPort.replace(/[^a-z0-9]/g, '_')}`;
+}
+
+export function providerKeySlot(kind:ModelKind,address:string):string{return kind==='answer'?answerSecretSlot(address):`${kind}:${providerFor(kind,address)}`}
